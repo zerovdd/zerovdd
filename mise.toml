@@ -33,6 +33,11 @@ description = "Verify no_std Layer 0/1 crates compile with --no-default-features
 run = "bash scripts/repo-lints.sh --check-nostd"
 run_windows = 'if exist "C:\Program Files\Git\bin\bash.exe" ("C:\Program Files\Git\bin\bash.exe" scripts/repo-lints.sh --check-nostd) else (bash scripts/repo-lints.sh --check-nostd)'
 
+[tasks."check:fuzz"]
+description = "Typecheck excluded fuzz targets against current workspace crates"
+run = "bash scripts/repo-lints.sh --check-fuzz"
+run_windows = 'if exist "C:\Program Files\Git\bin\bash.exe" ("C:\Program Files\Git\bin\bash.exe" scripts/repo-lints.sh --check-fuzz) else (bash scripts/repo-lints.sh --check-fuzz)'
+
 [tasks."lints:static"]
 description = "Run compiled static repository lints"
 run = "cargo test -p zerovdd-checks --test static_lints"
@@ -99,6 +104,7 @@ depends = [
     "lint",
     "check:win",
     "check:nostd",
+    "check:fuzz",
     "lints:static",
     "test:scripts",
     "test",

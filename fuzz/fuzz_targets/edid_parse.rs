@@ -27,6 +27,7 @@ struct EdidSynthInput {
     preferred_refresh_millihz: u32,
     target_ppi: Option<u16>,
     color_profile_idx: u8,
+    bit_depth_bpc: Option<u8>,
     colorimetry_override: Option<u8>,
     hdr_override: Option<Option<HdrInput>>,
 }
@@ -58,6 +59,7 @@ fuzz_target!(|data: &[u8]| {
             preferred_refresh_millihz: input.preferred_refresh_millihz,
             target_ppi: input.target_ppi,
             color_profile,
+            bit_depth_bpc: input.bit_depth_bpc,
             colorimetry_override: input.colorimetry_override.map(ColorimetryFlags::from_raw),
             hdr_override,
         };

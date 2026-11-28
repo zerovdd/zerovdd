@@ -5,8 +5,8 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use zerovdd_modes::{
-    compute_cvt_rb2, plan_modes, round_to_even_pixel, ColorCapability, ModePlanRequest, RationalHz,
-    VideoSignalRole,
+    compute_cvt_rb2, plan_modes, round_to_even_pixel, BitDepthMask, ColorCapability,
+    ModePlanRequest, RationalHz, VideoSignalRole,
 };
 
 #[derive(Debug, Arbitrary)]
@@ -19,8 +19,10 @@ struct ModesFuzzInput {
     ntsc_base_hz: u32,
     scale_percent: u32,
     is_hdr: bool,
+    bit_depths_override_idx: Option<u8>,
     include_scaled_variants: bool,
     include_double_refresh: bool,
+    include_refresh_ladder: bool,
     extra_millihz: [u32; 4],
 }
 
@@ -60,6 +62,14 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
+    let bit_depths_override = input.bit_depths_override_idx.map(|idx| match idx % 5 {
+        0 => BitDepthMask::BITS_8,
+        1 => BitDepthMask::BITS_10,
+        2 => BitDepthMask::BITS_12,
+        3 => BitDepthMask::SDR_DEFAULT,
+        _ => BitDepthMask::HDR_DEFAULT,
+    });
+
     let req = ModePlanRequest {
         preferred_width: input.width,
         preferred_height: input.height,
@@ -69,8 +79,10 @@ fuzz_target!(|data: &[u8]| {
         } else {
             ColorCapability::Sdr
         },
+        bit_depths_override,
         include_scaled_variants: input.include_scaled_variants,
         include_double_refresh: input.include_double_refresh,
+        include_refresh_ladder: input.include_refresh_ladder,
         extra_refreshes,
     };
 

@@ -33,6 +33,9 @@ jobs:
           toolchain: "1.100.0"
           targets: "x86_64-pc-windows-msvc"
           cache-key: "linux-fast"
+          workspaces: |
+            .
+            fuzz
 
       - name: Install cargo-machete
         uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10

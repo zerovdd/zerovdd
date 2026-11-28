@@ -171,6 +171,7 @@ export default defineConfig({
           collapsed: true,
           items: [
             { slug: 'release/signing-and-release' },
+            { slug: 'release/azure-artifact-signing' },
             { slug: 'release/signpath-onboarding' },
             { slug: 'release/code-signing-policy' },
           ],

@@ -86,7 +86,7 @@ zerovdd setup install `
 `zerovdd setup install` verifies the SHA-256 digest before importing the certificate into `LocalMachine\Root` and `LocalMachine\TrustedPublisher`, and records it in `%ProgramData%\zerovdd\install-state.json` so `zerovdd setup uninstall` removes it later.
 
 :::caution[Windows 11 Memory Integrity (HVCI)]
-On systems with Memory Integrity (HVCI) enabled and `testsigning` off, PnP Driver Store staging succeeds with `--dev-cert`, but `WUDFHost.exe` rejects self-signed driver DLLs (Device Manager Code `31`, `CodeIntegrity` Event `3004`). Loading a local self-signed build live requires `bcdedit /set testsigning on` (with UEFI Secure Boot disabled, such as in a dev VM) or a SignPath Foundation / Partner Center signed release. See [Signing and Release](/release/signing-and-release/).
+On systems with Memory Integrity (HVCI) enabled and `testsigning` off, PnP Driver Store staging succeeds with `--dev-cert`, but `WUDFHost.exe` rejects self-signed driver DLLs (Device Manager Code `31`, `CodeIntegrity` Event `3004`). Loading a local self-signed build live requires `bcdedit /set testsigning on` (with UEFI Secure Boot disabled, such as in a dev VM) or a trusted Authenticode-signed (Azure Artifact Signing / Partner Center) release. See [Signing and Release](/release/signing-and-release/).
 :::
 
 ## Verify the Installation

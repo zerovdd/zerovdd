@@ -8,6 +8,7 @@
 #   --fmt-check         Check formatting in root workspace and driver-wdk (when present)
 #   --check-win         Check existing Windows user-mode crates against x86_64-pc-windows-msvc
 #   --check-nostd       Check existing no_std Layer 0/1 crates under --no-default-features
+#   --check-fuzz        Typecheck excluded fuzz targets when fuzz/Cargo.toml is present
 #   --check-drift       Verify generated/mirrored repository invariants (AGENTS.md + versions)
 #   --check-clean-tree  Ensure working tree, index, and untracked files are clean
 
@@ -55,12 +56,18 @@ run_fmt() {
     if [ -f "$ROOT/driver-wdk/Cargo.toml" ]; then
         cargo fmt --manifest-path "$ROOT/driver-wdk/Cargo.toml" --all
     fi
+    if [ -f "$ROOT/fuzz/Cargo.toml" ]; then
+        cargo fmt --manifest-path "$ROOT/fuzz/Cargo.toml" --all
+    fi
 }
 
 run_fmt_check() {
     cargo fmt --all -- --check
     if [ -f "$ROOT/driver-wdk/Cargo.toml" ]; then
         cargo fmt --manifest-path "$ROOT/driver-wdk/Cargo.toml" --all -- --check
+    fi
+    if [ -f "$ROOT/fuzz/Cargo.toml" ]; then
+        cargo fmt --manifest-path "$ROOT/fuzz/Cargo.toml" --all -- --check
     fi
 }
 
@@ -100,6 +107,16 @@ run_check_nostd() {
 
     log_info "Running cargo check --no-default-features ${args[*]}"
     cargo check --no-default-features "${args[@]}"
+}
+
+run_check_fuzz() {
+    if [ ! -f "$ROOT/fuzz/Cargo.toml" ]; then
+        log_info "check:fuzz skipped (fuzz/Cargo.toml not present)."
+        return 0
+    fi
+
+    log_info "Running cargo check --manifest-path fuzz/Cargo.toml --all-targets"
+    cargo check --manifest-path "$ROOT/fuzz/Cargo.toml" --all-targets
 }
 
 run_check_drift() {
@@ -143,6 +160,7 @@ run_all_repo_lints() {
 
     run_check_win
     run_check_nostd
+    run_check_fuzz
 
     log_info "Running compiled static lints..."
     cargo test -p zerovdd-checks --test static_lints
@@ -175,6 +193,9 @@ case "${1:---all}" in
         ;;
     --check-nostd)
         run_check_nostd
+        ;;
+    --check-fuzz)
+        run_check_fuzz
         ;;
     --check-drift)
         run_check_drift

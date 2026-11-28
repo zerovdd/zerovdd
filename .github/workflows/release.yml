@@ -57,6 +57,10 @@ jobs:
     name: Build Release Artifacts (${{ matrix.arch }})
     needs: verify-versions
     runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -121,8 +125,112 @@ jobs:
           name: driver-raw-${{ matrix.arch }}
           path: dist/${{ matrix.arch }}/
 
+      - name: Azure login for Artifact Signing (OIDC)
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign binaries and driver DLL via Azure Artifact Signing
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: |
+            ${{ github.workspace }}\target\${{ matrix.target }}\release\zerovdd.exe
+            ${{ github.workspace }}\target\${{ matrix.target }}\release\zerovdd-svc.exe
+            ${{ github.workspace }}\target\${{ matrix.target }}\release\zerovdd-tray.exe
+            ${{ github.workspace }}\dist\${{ matrix.arch }}\zerovdd.dll
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Verify signed binaries and regenerate driver catalog (Azure Artifact Signing)
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          foreach ($signed in @(
+            "target/$env:BUILD_TARGET/release/zerovdd.exe",
+            "target/$env:BUILD_TARGET/release/zerovdd-svc.exe",
+            "target/$env:BUILD_TARGET/release/zerovdd-tray.exe",
+            "dist/$env:BUILD_ARCH/zerovdd.dll"
+          )) {
+            $sig = Get-AuthenticodeSignature -FilePath $signed
+            if ($sig.Status -ne 'Valid') {
+              throw "Signature validation failed for '$signed': $($sig.Status)"
+            }
+          }
+
+          $kitRoots = @($env:WDKContentRoot, (Join-Path $env:LOCALAPPDATA "zerovdd-wdk\kit"), "C:\Program Files (x86)\Windows Kits\10") |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path $_) }
+          $inf2Cat = ($kitRoots | ForEach-Object { Get-ChildItem (Join-Path $_ "bin\*\x86\Inf2Cat.exe") -ErrorAction SilentlyContinue } |
+            Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          if (-not $inf2Cat) {
+            $cmd = Get-Command "Inf2Cat.exe" -ErrorAction SilentlyContinue
+            if ($cmd) { $inf2Cat = $cmd.Source }
+          }
+          if (-not $inf2Cat) {
+            throw "Inf2Cat.exe not found in WDK/SDK paths or PATH"
+          }
+          $inf2CatOs = if ($env:BUILD_ARCH -eq "x64") { "10_NI_X64,10_GE_X64" } else { "10_NI_ARM64,10_GE_ARM64" }
+          & $inf2Cat /driver:"dist/$env:BUILD_ARCH" /os:$inf2CatOs
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inf2Cat.exe failed after Azure Artifact Signing DLL sign with exit code $LASTEXITCODE"
+          }
+
+      - name: Sign driver catalog via Azure Artifact Signing
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\${{ matrix.arch }}\zerovdd.cat
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Verify signed driver catalog (Azure Artifact Signing)
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          $catPath = "dist/$env:BUILD_ARCH/zerovdd.cat"
+          $sig = Get-AuthenticodeSignature -FilePath $catPath
+          if ($sig.Status -ne 'Valid') {
+            throw "Signature validation failed for '$catPath': $($sig.Status)"
+          }
+
       - name: Stage binaries and driver DLL for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -136,7 +244,7 @@ jobs:
           Copy-Item "dist/$env:BUILD_ARCH/zerovdd.dll" (Join-Path $stageDir "zerovdd.dll") -Force
 
       - name: Upload binaries and driver DLL for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         id: upload_signpath_binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -145,7 +253,7 @@ jobs:
           retention-days: 1
 
       - name: Sign binaries and driver DLL via SignPath Foundation
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -159,7 +267,7 @@ jobs:
           output-artifact-directory: signpath-out/binaries-${{ matrix.arch }}
 
       - name: Install signed binaries, regenerate catalog, and stage catalog for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -218,7 +326,7 @@ jobs:
           Copy-Item "dist/$env:BUILD_ARCH/zerovdd.cat" (Join-Path $catStage "zerovdd.cat") -Force
 
       - name: Upload driver catalog for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         id: upload_signpath_catalog
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -227,7 +335,7 @@ jobs:
           retention-days: 1
 
       - name: Sign driver catalog via SignPath Foundation
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -241,7 +349,7 @@ jobs:
           output-artifact-directory: signpath-out/catalog-${{ matrix.arch }}
 
       - name: Install and verify signed driver catalog
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -269,7 +377,7 @@ jobs:
           Copy-Item $catFile.FullName "dist/$env:BUILD_ARCH/zerovdd.cat" -Force
 
       - name: Sign binaries, driver DLL, and catalog when Authenticode secret is configured
-        if: "!(vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v'))"
+        if: "!((vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' || vars.SIGNPATH_ENABLED == 'true') && startsWith(github.ref, 'refs/tags/v'))"
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -348,7 +456,7 @@ jobs:
           BUILD_TARGET: ${{ matrix.target }}
           WIX_ARCH: ${{ matrix.wix_arch }}
           PKG_VERSION: ${{ needs.verify-versions.outputs.version }}
-          SIGNPATH_ACTIVE: ${{ vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+          MANAGED_SIGNING_ACTIVE: ${{ (vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' || vars.SIGNPATH_ENABLED == 'true') && startsWith(github.ref, 'refs/tags/v') }}
           SIGN_PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
           SIGN_PFX_PASS: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
         run: |
@@ -362,7 +470,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "wix.exe build failed with exit code $LASTEXITCODE"
           }
-          if ($env:SIGNPATH_ACTIVE -ne 'true' -and -not [string]::IsNullOrWhiteSpace($env:SIGN_PFX_B64)) {
+          if ($env:MANAGED_SIGNING_ACTIVE -ne 'true' -and -not [string]::IsNullOrWhiteSpace($env:SIGN_PFX_B64)) {
             $kitRoots = @($env:WDKContentRoot, (Join-Path $env:LOCALAPPDATA "zerovdd-wdk\kit"), "C:\Program Files (x86)\Windows Kits\10") |
               Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path $_) }
             $signTool = ($kitRoots | ForEach-Object { Get-ChildItem (Join-Path $_ "bin\*\x64\signtool.exe") -ErrorAction SilentlyContinue } |
@@ -392,8 +500,43 @@ jobs:
             }
           }
 
+      - name: Sign MSI installer via Azure Artifact Signing
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\release-out\zerovdd-${{ needs.verify-versions.outputs.version }}-${{ matrix.arch }}.msi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+
+      - name: Verify signed MSI installer (Azure Artifact Signing)
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+          PKG_VERSION: ${{ needs.verify-versions.outputs.version }}
+        run: |
+          $msiPath = "release-out/zerovdd-$env:PKG_VERSION-$env:BUILD_ARCH.msi"
+          $sig = Get-AuthenticodeSignature -FilePath $msiPath
+          if ($sig.Status -ne 'Valid') {
+            throw "Signature validation failed for '$msiPath': $($sig.Status)"
+          }
+
       - name: Stage MSI installer for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -405,7 +548,7 @@ jobs:
           Copy-Item (Join-Path "release-out" $msiName) (Join-Path $stageDir $msiName) -Force
 
       - name: Upload MSI installer for SignPath
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         id: upload_signpath_msi
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -414,7 +557,7 @@ jobs:
           retention-days: 1
 
       - name: Sign MSI installer via SignPath Foundation
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -428,7 +571,7 @@ jobs:
           output-artifact-directory: signpath-out/msi-${{ matrix.arch }}
 
       - name: Install and verify signed MSI installer
-        if: vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: vars.AZURE_ARTIFACT_SIGNING_ENABLED != 'true' && vars.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           BUILD_ARCH: ${{ matrix.arch }}

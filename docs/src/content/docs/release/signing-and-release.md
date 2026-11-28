@@ -1,6 +1,6 @@
 ---
 title: Signing and Release Runbook
-description: Three-stage Windows code signing model (dev test-signing, SignPath Foundation, Microsoft Partner Center EV Attestation), WDK validation gates, and version lockstep.
+description: Three-stage Windows code signing model (dev test-signing, Azure Artifact Signing / Trusted Authenticode CA, Microsoft Partner Center EV Attestation), WDK validation gates, and version lockstep.
 ---
 
 Windows enforces separate trust models for user-mode executables/installers and Plug-and-Play (`Class=Display`) Universal Drivers. ZeroVDD uses a three-stage signing model so local builds stay fast while public releases satisfy retail Windows 11 security policies.
@@ -18,15 +18,14 @@ Used for local builds, Windows CI validation, and developer test machines.
 - **Pinned certificate import:** `zerovdd setup install` imports a local dev cert only when explicitly given `--dev-cert <PATH>` and its matching 64-character `--expected-sha256 <HEX>`, tracking it for removal on `zerovdd setup uninstall`.
 - **HVCI / Secure Boot caveat:** Importing a self-signed cert satisfies PnP Driver Store staging, but Windows 11 Memory Integrity (HVCI) with `testsigning` off blocks self-signed DLLs inside `WUDFHost.exe` (Device Manager Code `31`). Live Stage A testing requires `bcdedit /set testsigning on` on a dev machine or VM.
 
-### Stage B: Public Releases (`SignPath Foundation` / Trusted Authenticode CA)
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+### Stage B: Public Releases (`Azure Artifact Signing` / Trusted Authenticode CA)
 
 Used for public releases of `zerovdd.exe`, `zerovdd-svc.exe`, `zerovdd-tray.exe`, the WiX v5 MSI installer, **and** `zerovdd.dll` + `zerovdd.cat`:
 
-- Verified on Windows 11 24H2 (`build 26300`, Secure Boot ON, HVCI ON, `testsigning` OFF): signing `zerovdd.dll` (before `Inf2Cat.exe`) and `zerovdd.cat` (after `Inf2Cat.exe`) with a trusted OSS/commercial Authenticode CA + RFC 3161 timestamp passes `WUDFHost.exe` Code Integrity without `testsigning`.
+- **Primary CI path (`Azure Artifact Signing`):** Uses GitHub Actions OIDC (`environment: release`) with `azure/login` and `azure/artifact-signing-action` across all three sequential signing stages (binaries + `zerovdd.dll`, regenerated `zerovdd.cat`, and WiX MSI) with RFC 3161 timestamping (`http://timestamp.acs.microsoft.com`). See [Azure Artifact Signing Setup](/release/azure-artifact-signing/).
+- **Alternative OSS CI path (`SignPath Foundation`):** Supported in `.github/workflows/release.yml` when `SIGNPATH_ENABLED=true` once the project meets SignPath Foundation's community adoption requirements. See [SignPath Onboarding](/release/signpath-onboarding/).
+- **Live HVCI verification:** Always verify a freshly signed MSI on a clean Windows 11 host (`Secure Boot ON`, `HVCI ON`, `testsigning OFF`) to confirm `zerovdd.dll` + `zerovdd.cat` pass `WUDFHost.exe` Code Integrity with zero Code `31` errors before publishing a draft release.
 - **Scope boundary:** Stage B does not grant Microsoft WHQL logo status or Windows Update publishing; Stage C covers those targets.
-- See [SignPath Onboarding](/release/signpath-onboarding/) for full setup instructions.
 
 ### Stage C: Production GA (`Microsoft Partner Center` EV Attestation / HLK)
 
@@ -62,4 +61,4 @@ bash scripts/check-versions.sh --tag v0.1.0
 mise run release:preflight
 ```
 
-Pushing a `v*.*.*` tag runs `.github/workflows/release.yml` across `verify-versions`, `build-windows` (`x64` & `ARM64` binaries, driver validation, three-stage SignPath signing, WiX MSI, portable ZIP, CycloneDX SBOMs), `build-attestation-cab`, and `draft-release` (`SHA256SUMS.txt` + draft GitHub Release).
+Pushing a `v*.*.*` tag runs `.github/workflows/release.yml` across `verify-versions`, `build-windows` (`x64` & `ARM64` binaries, driver validation, three-stage Azure Artifact Signing or SignPath signing, WiX MSI, portable ZIP, CycloneDX SBOMs), `build-attestation-cab`, and `draft-release` (`SHA256SUMS.txt` + draft GitHub Release).

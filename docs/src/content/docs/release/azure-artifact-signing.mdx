@@ -1,0 +1,83 @@
+---
+title: Azure Artifact Signing Setup
+description: Step-by-step setup for automated Authenticode signing of ZeroVDD releases using Microsoft Azure Artifact Signing and GitHub Actions OIDC.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+ZeroVDD's release workflow (`.github/workflows/release.yml`) supports automated three-stage Authenticode signing through **Microsoft Azure Artifact Signing** (formerly Azure Trusted Signing) using GitHub Actions OpenID Connect (OIDC) with zero static client secrets.
+
+See also [Code Signing Policy](/release/code-signing-policy/) and [Signing and Release Runbook](/release/signing-and-release/).
+
+## Prerequisites
+
+- A standard paid **Pay-As-You-Go** Azure subscription (free/trial subscriptions cannot provision Artifact Signing accounts).
+- For **individual developers** (no business entity): Azure Individual Public Trust identity validation requires residence in the **United States or Canada**, an Azure billing account set to **Individual** matching your government-issued photo ID, and biometric ID verification. Organizations can apply globally in supported regions.
+- Protected `main` branch and `v*.*.*` tag rulesets on `zerovdd/zerovdd` with MFA enabled on maintainer accounts.
+
+## Onboarding Checklist
+
+<Steps>
+1. **Provision Azure Artifact Signing & Complete Identity Validation:**
+   In the Azure Portal:
+   - Create an **Artifact Signing Account** (Basic tier, e.g. in **East US** -> endpoint `https://eus.codesigning.azure.net`).
+   - Submit **Identity Validation** (Individual or Organization) and wait for status **Completed**.
+   - Create a **Public Trust** Certificate Profile under the signing account (for example `zerovdd-public`).
+
+2. **Create a Microsoft Entra ID App Registration with GitHub OIDC:**
+   In **Microsoft Entra ID -> App registrations -> New registration**:
+   - Name the application (for example `zerovdd-github-release`).
+   - Open **Certificates & secrets -> Federated credentials -> Add credential**:
+     - **Federated credential scenario:** `GitHub Actions deploying Azure resources`
+     - **Organization:** `zerovdd`
+     - **Repository:** `zerovdd`
+     - **Entity type:** `Environment`
+     - **GitHub environment name:** `release` (produces subject `repo:zerovdd/zerovdd:environment:release`, matching the `environment: release` setting on `build-windows` in `.github/workflows/release.yml`)
+   - Note the **Application (client) ID**, **Directory (tenant) ID**, and your Azure **Subscription ID**.
+
+3. **Grant the Signer RBAC Role:**
+   On your Artifact Signing Account (under **Access control (IAM) -> Add role assignment**):
+   - Role: **Artifact Signing Certificate Profile Signer**
+   - Assign access to: **User, group, or service principal** -> select `zerovdd-github-release`.
+
+4. **Configure the GitHub `release` Environment, Secrets, and Variables:**
+   Under **GitHub -> `zerovdd/zerovdd` -> Settings -> Environments -> `release`**:
+   - *(Recommended)* Enable **Required reviewers** (with MFA) and restrict **Deployment branches and tags** to tag pattern `v*.*.*`.
+   - Configure the following **Variables** and **Secrets** (either on the `release` environment or at the repository Actions level):
+
+   | Type | Name | Value |
+   | :--- | :--- | :--- |
+   | Variable | `AZURE_ARTIFACT_SIGNING_ENABLED` | `true` |
+   | Variable | `AZURE_ARTIFACT_SIGNING_ENDPOINT` | Regional endpoint URI (e.g. `https://eus.codesigning.azure.net`) |
+   | Variable | `AZURE_ARTIFACT_SIGNING_ACCOUNT` | Artifact Signing Account name |
+   | Variable | `AZURE_ARTIFACT_SIGNING_PROFILE` | Public Trust Certificate Profile name |
+   | Secret | `AZURE_CLIENT_ID` | Entra ID Application (client) ID |
+   | Secret | `AZURE_TENANT_ID` | Entra ID Directory (tenant) ID |
+   | Secret | `AZURE_SUBSCRIPTION_ID` | Azure Subscription ID |
+
+5. **Tag a Release & Verify All Three Signing Stages on a Clean Host:**
+   `.github/workflows/release.yml` automatically executes three sequential signing stages per architecture (`x64` and `ARM64`) with RFC 3161 timestamping (`http://timestamp.acs.microsoft.com`):
+   1. Signs `zerovdd.exe`, `zerovdd-svc.exe`, `zerovdd-tray.exe`, and `zerovdd.dll`.
+   2. Regenerates `zerovdd.cat` via `Inf2Cat.exe` against the signed `zerovdd.dll`, then signs `zerovdd.cat`.
+   3. Builds the WiX v5 MSI (`zerovdd-<version>-<arch>.msi`) bundling the signed artifacts, then signs the MSI.
+
+   ```bash
+   bash scripts/check-versions.sh --tag v0.1.1
+   mise run release:preflight
+   git tag -a v0.1.1 -m "Release v0.1.1"
+   git push origin main v0.1.1
+   ```
+
+   Before publishing the draft GitHub Release, download the signed MSI on a clean Windows 11 host (`Secure Boot ON`, `HVCI ON`, `testsigning OFF`) and verify every signature and live driver load:
+
+   ```powershell
+   Get-AuthenticodeSignature "C:\Program Files\ZeroVDD\zerovdd.exe"
+   Get-AuthenticodeSignature "C:\Program Files\ZeroVDD\zerovdd-svc.exe"
+   Get-AuthenticodeSignature "C:\Program Files\ZeroVDD\zerovdd-tray.exe"
+   Get-AuthenticodeSignature "C:\Program Files\ZeroVDD\driver\zerovdd.dll"
+   Get-AuthenticodeSignature "C:\Program Files\ZeroVDD\driver\zerovdd.cat"
+   Get-AuthenticodeSignature ".\zerovdd-0.1.1-x64.msi"
+   ```
+
+   Confirm all six return `Status : Valid` with RFC 3161 timestamps, and verify `zerovdd doctor` reports `ROOT\ZEROVDD\0000` healthy (`problem=0`) with zero Code `31` or `CI.dll` Event `3004` errors.
+</Steps>

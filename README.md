@@ -55,7 +55,7 @@ Full documentation lives at **[zerovdd.dev](https://zerovdd.dev)**:
 - [CLI & Configuration Reference](https://zerovdd.dev/reference/cli/) -- Full `zerovdd` command syntax, `config.toml`, ETW tracing, and IPC security
 - [Architecture](https://zerovdd.dev/architecture/overview/) -- Workspace DAG, Driver/UMDF internals, Session-0 console CCD trampoline, and [Testing Policy](TESTING.md)
 - [Troubleshooting](https://zerovdd.dev/guides/troubleshooting/) -- `zerovdd doctor`, ETW tracing, and common fixes
-- [Release & Code Signing](https://zerovdd.dev/release/signing-and-release/) -- Stage A/B/C signing, [SignPath Onboarding](https://zerovdd.dev/release/signpath-onboarding/), and [Code Signing Policy](https://zerovdd.dev/release/code-signing-policy/)
+- [Release & Code Signing](https://zerovdd.dev/release/signing-and-release/) -- Stage A/B/C signing, [Azure Artifact Signing](https://zerovdd.dev/release/azure-artifact-signing/), and [Code Signing Policy](https://zerovdd.dev/release/code-signing-policy/)
 
 ## Quickstart (Development)
 
@@ -84,9 +84,9 @@ See [CLAUDE.md](CLAUDE.md) for engineering conventions, [crates/AGENTS.md](crate
 
 ## Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Official tagged releases of `ZeroVDD` are built exclusively on GitHub-hosted runners and support automated three-stage Authenticode signing via **Azure Artifact Signing** (OIDC) or **SignPath Foundation** (optional OSS track).
 
-See [docs/src/content/docs/release/code-signing-policy.md](docs/src/content/docs/release/code-signing-policy.md) ([zerovdd.dev/release/code-signing-policy/](https://zerovdd.dev/release/code-signing-policy/)) for signing governance, team roles, build provenance, and privacy guarantees, [docs/src/content/docs/release/signpath-onboarding.mdx](docs/src/content/docs/release/signpath-onboarding.mdx) for the SignPath Foundation onboarding checklist, and [docs/src/content/docs/release/signing-and-release.md](docs/src/content/docs/release/signing-and-release.md) for the technical three-stage Windows signing pipeline.
+See [docs/src/content/docs/release/code-signing-policy.md](docs/src/content/docs/release/code-signing-policy.md) ([zerovdd.dev/release/code-signing-policy/](https://zerovdd.dev/release/code-signing-policy/)) for signing governance, team roles, build provenance, and offline privacy guarantees, [docs/src/content/docs/release/azure-artifact-signing.mdx](docs/src/content/docs/release/azure-artifact-signing.mdx) for the Azure Artifact Signing OIDC setup checklist, and [docs/src/content/docs/release/signing-and-release.md](docs/src/content/docs/release/signing-and-release.md) for the technical three-stage Windows signing pipeline.
 
 ## License
 
