@@ -1,21 +1,21 @@
 {
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Windows 11 UMDF 2 / IddCx 1.10 Virtual Display Driver, CLI, and native tray companion for HDR10 and Sunshine streaming.",
     "homepage": "https://zerovdd.dev",
     "license": "MIT OR Apache-2.0",
     "notes": [
         "To install or upgrade the UMDF virtual display driver from an elevated Administrator prompt, run:",
-        "  zerovdd setup install --inf \"$dir\\driver\\zerovdd.inf\"",
+        "  zerovdd setup install --inf \"$dir\\driver\\zerovdd.inf\" --trust-verified-publisher",
         "For full unattended installation including the Session-0 zerovdd-svc service, prefer the MSI or `winget install ZeroVDD.ZeroVDD`."
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.1/zerovdd-0.1.1-x64.zip",
-            "hash": "f61cb5b7c67009bfc26f439d7582d1595cedeb8fbd2e3f3fb785871d3e4cba47"
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.2/zerovdd-0.1.2-x64.zip",
+            "hash": "bfff911100625a738be209004da515bd880c3a57ec0868f286649b172dec4062"
         },
         "arm64": {
-            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.1/zerovdd-0.1.1-ARM64.zip",
-            "hash": "3914b5a8149ff31a1adde39bcc6cde868a257ca758d157bce9b0dfa9243dfe01"
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.2/zerovdd-0.1.2-ARM64.zip",
+            "hash": "cc15e68a58c57a59e29c01276f02c300e4b500d6f97cc6b1b16e5f58c635ee47"
         }
     },
     "bin": [

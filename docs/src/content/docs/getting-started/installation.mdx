@@ -22,7 +22,7 @@ ZeroVDD ships as a Windows 11 UMDF 2 / IddCx 1.10 driver (`zerovdd.dll`, `zerovd
     Download `zerovdd-<version>-x64.msi` or `zerovdd-<version>-ARM64.msi` from [GitHub Releases](https://github.com/zerovdd/zerovdd/releases) and run it (or install silently from an elevated prompt):
 
     ```powershell
-    msiexec /i zerovdd-0.1.1-x64.msi /qn /norestart
+    msiexec /i zerovdd-0.1.2-x64.msi /qn /norestart
     ```
 
     The MSI performs four actions atomically:
@@ -51,7 +51,7 @@ ZeroVDD ships as a Windows 11 UMDF 2 / IddCx 1.10 driver (`zerovdd.dll`, `zerovd
     Because Scoop runs without elevation, register the UMDF driver afterwards from an **elevated Administrator** prompt:
 
     ```powershell
-    zerovdd setup install --inf "$(scoop prefix zerovdd)\driver\zerovdd.inf"
+    zerovdd setup install --inf "$(scoop prefix zerovdd)\driver\zerovdd.inf" --trust-verified-publisher
     ```
 
     For unattended installation including the Session-0 `zerovdd-svc` service, prefer the MSI or WinGet.
@@ -120,7 +120,7 @@ Pass `--json` to any `setup`, `display`, `edid`, `doctor`, or `sunshine` command
    zerovdd setup uninstall
    ```
 
-   Uninstalling stops `zerovdd-svc`, removes all `Root\ZeroVdd` device nodes, deletes staged `oem*.inf` packages from the Driver Store, and removes any tracked development certificates from `%ProgramData%\zerovdd\install-state.json`.
+   Uninstalling stops `zerovdd-svc`, removes all `Root\ZeroVdd` device nodes, deletes staged `oem*.inf` packages from the Driver Store, and removes any tracked development or publisher certificates recorded in `%ProgramData%\zerovdd\install-state.json`.
 </Steps>
 
 ## What to Read Next
