@@ -1,44 +1,47 @@
 {
-  "version": "0.1.0",
-  "description": "Windows 11 UMDF 2 / IddCx 1.10 Virtual Display Driver, CLI, and native tray companion for HDR10 and Sunshine streaming.",
-  "homepage": "https://zerovdd.dev",
-  "license": "MIT OR Apache-2.0",
-  "architecture": {
-    "64bit": {
-      "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.0/zerovdd-0.1.0-x64.zip",
-      "hash": "REPLACE_WITH_X64_ZIP_SHA256"
-    },
-    "arm64": {
-      "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.0/zerovdd-0.1.0-ARM64.zip",
-      "hash": "REPLACE_WITH_ARM64_ZIP_SHA256"
-    }
-  },
-  "bin": [
-    "zerovdd.exe",
-    "zerovdd-tray.exe"
-  ],
-  "shortcuts": [
-    [
-      "zerovdd-tray.exe",
-      "ZeroVDD Tray"
-    ]
-  ],
-  "checkver": {
-    "github": "https://github.com/zerovdd/zerovdd"
-  },
-  "autoupdate": {
+    "version": "0.1.1",
+    "description": "Windows 11 UMDF 2 / IddCx 1.10 Virtual Display Driver, CLI, and native tray companion for HDR10 and Sunshine streaming.",
+    "homepage": "https://zerovdd.dev",
+    "license": "MIT OR Apache-2.0",
+    "notes": [
+        "To install or upgrade the UMDF virtual display driver from an elevated Administrator prompt, run:",
+        "  zerovdd setup install --inf \"$dir\\driver\\zerovdd.inf\"",
+        "For full unattended installation including the Session-0 zerovdd-svc service, prefer the MSI or `winget install ZeroVDD.ZeroVDD`."
+    ],
     "architecture": {
-      "64bit": {
-        "url": "https://github.com/zerovdd/zerovdd/releases/download/v$version/zerovdd-$version-x64.zip"
-      },
-      "arm64": {
-        "url": "https://github.com/zerovdd/zerovdd/releases/download/v$version/zerovdd-$version-ARM64.zip"
-      }
+        "64bit": {
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.1/zerovdd-0.1.1-x64.zip",
+            "hash": "f61cb5b7c67009bfc26f439d7582d1595cedeb8fbd2e3f3fb785871d3e4cba47"
+        },
+        "arm64": {
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.1/zerovdd-0.1.1-ARM64.zip",
+            "hash": "3914b5a8149ff31a1adde39bcc6cde868a257ca758d157bce9b0dfa9243dfe01"
+        }
+    },
+    "bin": [
+        "zerovdd.exe",
+        "zerovdd-tray.exe"
+    ],
+    "shortcuts": [
+        [
+            "zerovdd-tray.exe",
+            "ZeroVDD Tray"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/zerovdd/zerovdd"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/zerovdd/zerovdd/releases/download/v$version/zerovdd-$version-x64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/zerovdd/zerovdd/releases/download/v$version/zerovdd-$version-ARM64.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
     }
-  },
-  "notes": [
-    "To install or upgrade the Kernel/UMDF driver from an elevated Administrator prompt, run:",
-    "  zerovdd setup install --inf \"$dir\\driver\\zerovdd.inf\"",
-    "For full unattended installation including the Session-0 zerovdd-svc service, prefer the MSI or `winget install ZeroVDD.ZeroVDD`."
-  ]
 }

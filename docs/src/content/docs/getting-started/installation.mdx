@@ -22,7 +22,7 @@ ZeroVDD ships as a Windows 11 UMDF 2 / IddCx 1.10 driver (`zerovdd.dll`, `zerovd
     Download `zerovdd-<version>-x64.msi` or `zerovdd-<version>-ARM64.msi` from [GitHub Releases](https://github.com/zerovdd/zerovdd/releases) and run it (or install silently from an elevated prompt):
 
     ```powershell
-    msiexec /i zerovdd-0.1.0-x64.msi /qn /norestart
+    msiexec /i zerovdd-0.1.1-x64.msi /qn /norestart
     ```
 
     The MSI performs four actions atomically:
@@ -41,10 +41,11 @@ ZeroVDD ships as a Windows 11 UMDF 2 / IddCx 1.10 driver (`zerovdd.dll`, `zerovd
     WinGet invokes the same MSI package (`UpgradeCode` `{E3B14E29-B75E-4BCC-8194-F71147EFD27B}`) and elevates automatically.
   </TabItem>
   <TabItem label="Scoop">
-    Scoop installs the portable user-mode archive (`zerovdd.exe`, `zerovdd-tray.exe`, and the `driver\` package directory) using `packaging/scoop/zerovdd.json`:
+    Scoop installs the portable user-mode archive (`zerovdd.exe`, `zerovdd-tray.exe`, and the `driver\` package directory) from the official ZeroVDD Scoop bucket:
 
     ```powershell
-    scoop install zerovdd
+    scoop bucket add zerovdd https://github.com/zerovdd/scoop-bucket
+    scoop install zerovdd/zerovdd
     ```
 
     Because Scoop runs without elevation, register the UMDF driver afterwards from an **elevated Administrator** prompt:
