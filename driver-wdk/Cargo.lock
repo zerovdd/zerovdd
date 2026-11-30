@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "zerovdd-driver"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "spin",
  "wdk-build",
@@ -879,14 +879,14 @@ dependencies = [
 
 [[package]]
 name = "zerovdd-edid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "zerovdd-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "spin",
  "thiserror",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "zerovdd-iddcx-sys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "wdk-build",
@@ -905,14 +905,14 @@ dependencies = [
 
 [[package]]
 name = "zerovdd-modes"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "zerovdd-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]

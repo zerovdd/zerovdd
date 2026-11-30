@@ -29,10 +29,10 @@ See also [Code Signing Policy](/release/code-signing-policy/) and [Signing and R
    - Name the application (for example `zerovdd-github-release`).
    - Open **Certificates & secrets -> Federated credentials -> Add credential**:
      - **Federated credential scenario:** `GitHub Actions deploying Azure resources`
-     - **Organization:** `zerovdd`
-     - **Repository:** `zerovdd`
+     - **Organization / Organization ID:** `zerovdd` (or numeric ID `361319797` when Entra prompts for immutable GitHub IDs)
+     - **Repository / Repository ID:** `zerovdd` (or numeric ID `1472389799`)
      - **Entity type:** `Environment`
-     - **GitHub environment name:** `release` (produces subject `repo:zerovdd/zerovdd:environment:release`, matching the `environment: release` setting on `build-windows` in `.github/workflows/release.yml`)
+     - **GitHub environment name:** `release` (produces subject `repo:zerovdd@361319797/zerovdd@1472389799:environment:release` on repos with immutable OIDC subjects enabled, matching `environment: release` on `build-windows` in `.github/workflows/release.yml`)
    - Note the **Application (client) ID**, **Directory (tenant) ID**, and your Azure **Subscription ID**.
 
 3. **Grant the Signer RBAC Role:**

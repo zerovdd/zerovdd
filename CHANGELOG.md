@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-30
+
 ### Added
 - Windows 11 UMDF 2 / IddCx 1.10 Virtual Display Driver (`zerovdd.dll`, Universal `DIRID 13` `zerovdd.inf`, `x64` & `ARM64`), WDF Control Device interface (`\ZeroVddControl` gated to `SYSTEM` + `Administrators`), re-entrancy-safe `Pending -> Active` monitor registry, device-scoped D3D11 + zero-polling MMCSS swapchain workers, unnamed hardware cursor handler, and ETW TraceLogging (`ZeroVdd.Driver`).
 - `zerovdd-edid` and `zerovdd-modes` (`#![no_std]`): EDID 1.4 + CTA-861-G synthesizer, custom EDID validation (`128..=512` bytes), explicit `--color-space` (`bt709`, `bt2020`, `dci-p3`), `--bpc` (`8`, `10`, `12` bpc), configurable `--ppi` (`48..=600`), per-display HDR10 mastering luminance overrides (`--max-nits`, `--max-fall`, `--min-nits-10k`), and 64-bit VESA CVT-RBv2 mode planning (up to 8K@240Hz and fractional 59.94/119.88/239.76 Hz).
