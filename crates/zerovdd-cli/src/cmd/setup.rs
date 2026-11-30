@@ -51,6 +51,10 @@ pub struct SetupPackageArgs {
     /// Expected 64-character SHA-256 hex thumbprint required when `--dev-cert` is supplied.
     #[arg(long, value_name = "HEX", requires = "dev_cert")]
     pub expected_sha256: Option<String>,
+    /// Verify `zerovdd.cat` + `zerovdd.dll` via `WinVerifyTrust` against OS Root CAs and import
+    /// the leaf signer into `LocalMachine\TrustedPublisher` only (used by silent MSI installs).
+    #[arg(long, conflicts_with = "dev_cert")]
+    pub trust_verified_publisher: bool,
     /// Output install/upgrade result as JSON.
     #[arg(long)]
     pub json: bool,
@@ -132,6 +136,7 @@ fn build_install_options(args: &SetupPackageArgs) -> Result<InstallOptions> {
     };
     Ok(InstallOptions {
         dev_cert,
+        trust_verified_publisher: args.trust_verified_publisher,
         state_path: None,
     })
 }
@@ -263,6 +268,9 @@ fn print_install_outcome(
     }
     if let Some(ref cert) = outcome.installed_dev_cert_sha256 {
         println!("  Installed dev cert SHA-256: {cert}");
+    }
+    if let Some(ref cert) = outcome.trusted_publisher_cert_sha256 {
+        println!("  Trusted catalog publisher SHA-256: {cert}");
     }
     println!("  Service stop status: {:?}", outcome.service_stop);
     if outcome.reboot_required {

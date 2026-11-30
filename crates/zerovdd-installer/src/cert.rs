@@ -70,6 +70,9 @@ pub struct InstallState {
     /// Development certificates installed by `zerovdd-installer` for clean removal on uninstall.
     #[serde(default)]
     pub installed_dev_certs: Vec<InstalledCertRecord>,
+    /// CA-verified catalog publisher leaf certificates installed into `LocalMachine\TrustedPublisher`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installed_publisher_certs: Vec<InstalledCertRecord>,
 }
 
 impl Default for InstallState {
@@ -77,8 +80,22 @@ impl Default for InstallState {
         Self {
             schema_version: INSTALL_STATE_SCHEMA_VERSION,
             installed_dev_certs: Vec::new(),
+            installed_publisher_certs: Vec::new(),
         }
     }
+}
+
+const CERT_E_REVOCATION_FAILURE_STATUS: i32 = 0x800B_010Eu32 as i32;
+const CRYPT_E_REVOCATION_OFFLINE_STATUS: i32 = 0x8009_2013u32 as i32;
+
+/// Returns `true` only when a `WinVerifyTrustEx` status indicates an unreachable revocation
+/// server (`CERT_E_REVOCATION_FAILURE` or `CRYPT_E_REVOCATION_OFFLINE`), never for revoked,
+/// expired, tampered, or untrusted-root certificates.
+pub const fn is_offline_revocation_status(status: i32) -> bool {
+    matches!(
+        status,
+        CERT_E_REVOCATION_FAILURE_STATUS | CRYPT_E_REVOCATION_OFFLINE_STATUS
+    )
 }
 
 /// Returns the default path `%ProgramData%\zerovdd\install-state.json` (or XDG equivalent).
@@ -358,7 +375,7 @@ pub fn save_install_state_atomic(path: &Path, state: &InstallState) -> Result<()
         )));
     }
 
-    if state.installed_dev_certs.is_empty() {
+    if state.installed_dev_certs.is_empty() && state.installed_publisher_certs.is_empty() {
         match fs::remove_file(path) {
             Ok(()) => return Ok(()),
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
@@ -385,14 +402,12 @@ pub fn save_install_state_atomic(path: &Path, state: &InstallState) -> Result<()
     Ok(())
 }
 
-/// Records an installed development certificate thumbprint and store list idempotently in `state`.
-pub fn record_installed_cert(
-    state: &mut InstallState,
+fn record_cert_in_list(
+    list: &mut Vec<InstalledCertRecord>,
     sha256_hex: &str,
     stores: &[CertStoreLocation],
 ) {
-    if let Some(existing) = state
-        .installed_dev_certs
+    if let Some(existing) = list
         .iter_mut()
         .find(|entry| entry.sha256.eq_ignore_ascii_case(sha256_hex))
     {
@@ -404,27 +419,61 @@ pub fn record_installed_cert(
         return;
     }
 
-    state.installed_dev_certs.push(InstalledCertRecord {
+    list.push(InstalledCertRecord {
         sha256: sha256_hex.to_ascii_lowercase(),
         stores: stores.to_vec(),
     });
 }
 
+/// Records an installed development certificate thumbprint and store list idempotently in `state`.
+pub fn record_installed_cert(
+    state: &mut InstallState,
+    sha256_hex: &str,
+    stores: &[CertStoreLocation],
+) {
+    record_cert_in_list(&mut state.installed_dev_certs, sha256_hex, stores);
+}
+
+/// Records an installed CA-verified publisher certificate thumbprint (`TrustedPublisher` only) in `state`.
+pub fn record_installed_publisher_cert(state: &mut InstallState, sha256_hex: &str) {
+    record_cert_in_list(
+        &mut state.installed_publisher_certs,
+        sha256_hex,
+        &[CertStoreLocation::LocalMachineTrustedPublisher],
+    );
+}
+
 #[cfg(windows)]
 mod win32 {
     use core::ffi::c_void;
+    use std::path::Path;
 
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::GetLastError;
+    use windows::Win32::Foundation::{GetLastError, HWND, INVALID_HANDLE_VALUE};
     use windows::Win32::Security::Cryptography::{
         CertAddEncodedCertificateToStore, CertCloseStore, CertDeleteCertificateFromStore,
-        CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFreeCertificateContext,
-        CertOpenStore, CERT_CONTEXT, CERT_OPEN_STORE_FLAGS, CERT_QUERY_ENCODING_TYPE,
-        CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W,
-        CERT_SYSTEM_STORE_LOCAL_MACHINE, HCERTSTORE, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+        CertDuplicateCertificateContext, CertEnumCertificatesInStore, CertFindCertificateInStore,
+        CertFreeCertificateContext, CertOpenStore, CryptMsgClose, CryptMsgGetParam,
+        CryptQueryObject, CERT_CONTEXT, CERT_FIND_SUBJECT_CERT, CERT_INFO, CERT_OPEN_STORE_FLAGS,
+        CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+        CERT_QUERY_CONTENT_TYPE_FLAGS, CERT_QUERY_ENCODING_TYPE, CERT_QUERY_FORMAT_FLAG_BINARY,
+        CERT_QUERY_OBJECT_FILE, CERT_STORE_ADD_REPLACE_EXISTING, CERT_STORE_ADD_USE_EXISTING,
+        CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
+        CERT_SYSTEM_STORE_LOCAL_MACHINE, CMSG_SIGNER_INFO, CMSG_SIGNER_INFO_PARAM, HCERTSTORE,
+        PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
+    };
+    use windows::Win32::Security::WinTrust::{
+        WinVerifyTrustEx, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0,
+        WINTRUST_DATA_PROVIDER_FLAGS, WINTRUST_DATA_REVOCATION_CHECKS, WINTRUST_FILE_INFO,
+        WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_REVOKE_WHOLECHAIN,
+        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
 
-    use super::{compute_cert_sha256, parse_sha256_hex, CertStoreLocation, VerifiedDevCert};
+    use super::{
+        compute_cert_sha256, format_sha256_hex, is_offline_revocation_status,
+        parse_cert_bytes_to_der, parse_sha256_hex, CertStoreLocation, VerifiedDevCert,
+    };
+    use crate::driver_store::{DRIVER_CAT_FILENAME, DRIVER_DLL_FILENAME};
     use crate::InstallerError;
 
     struct OwnedCertStore(HCERTSTORE);
@@ -440,8 +489,9 @@ mod win32 {
         }
     }
 
-    fn open_local_machine_store(
+    fn open_local_machine_store_with_flags(
         location: CertStoreLocation,
+        extra_flags: CERT_OPEN_STORE_FLAGS,
     ) -> Result<OwnedCertStore, InstallerError> {
         let wide_name: Vec<u16> = location
             .windows_store_name()
@@ -455,7 +505,8 @@ mod win32 {
                 CERT_QUERY_ENCODING_TYPE(0),
                 None,
                 CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE)
-                    | CERT_STORE_OPEN_EXISTING_FLAG,
+                    | CERT_STORE_OPEN_EXISTING_FLAG
+                    | extra_flags,
                 Some(wide_name.as_ptr().cast::<c_void>()),
             )
         }
@@ -464,6 +515,289 @@ mod win32 {
             code: err.code().0 as u32,
         })?;
         Ok(OwnedCertStore(store))
+    }
+
+    fn open_local_machine_store(
+        location: CertStoreLocation,
+    ) -> Result<OwnedCertStore, InstallerError> {
+        open_local_machine_store_with_flags(location, CERT_OPEN_STORE_FLAGS(0))
+    }
+
+    fn run_win_verify_trust(
+        wide_path: &[u16],
+        revocation: WINTRUST_DATA_REVOCATION_CHECKS,
+        prov_flags: WINTRUST_DATA_PROVIDER_FLAGS,
+    ) -> i32 {
+        let mut file_info = WINTRUST_FILE_INFO {
+            cbStruct: core::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+            pcwszFilePath: PCWSTR(wide_path.as_ptr()),
+            ..Default::default()
+        };
+        let mut action_id = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        let mut data = WINTRUST_DATA {
+            cbStruct: core::mem::size_of::<WINTRUST_DATA>() as u32,
+            dwUIChoice: WTD_UI_NONE,
+            fdwRevocationChecks: revocation,
+            dwUnionChoice: WTD_CHOICE_FILE,
+            Anonymous: WINTRUST_DATA_0 {
+                pFile: &raw mut file_info,
+            },
+            dwStateAction: WTD_STATEACTION_VERIFY,
+            dwProvFlags: prov_flags,
+            ..Default::default()
+        };
+
+        // SAFETY: `file_info`, `action_id`, and `data` remain valid for the duration of both
+        // `WinVerifyTrustEx` calls, and `WTD_STATEACTION_CLOSE` releases `hWVTStateData`.
+        let status = unsafe {
+            WinVerifyTrustEx(
+                HWND(INVALID_HANDLE_VALUE.0),
+                &raw mut action_id,
+                &raw mut data,
+            )
+        };
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        // SAFETY: Releases any WinTrust state allocated by the preceding `WTD_STATEACTION_VERIFY`.
+        let _ = unsafe {
+            WinVerifyTrustEx(
+                HWND(INVALID_HANDLE_VALUE.0),
+                &raw mut action_id,
+                &raw mut data,
+            )
+        };
+        status
+    }
+
+    fn verify_authenticode_file(path: &Path) -> bool {
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(core::iter::once(0))
+            .collect();
+        let status = run_win_verify_trust(
+            &wide_path,
+            WTD_REVOKE_WHOLECHAIN,
+            WINTRUST_DATA_PROVIDER_FLAGS(0),
+        );
+        if status == 0 {
+            return true;
+        }
+        if is_offline_revocation_status(status) {
+            // WHY: Unattended sandboxes or offline machines may block outbound CRL/OCSP lookups;
+            // retry with cached revocation only while still enforcing OS Root chain, digest, and timestamp.
+            return run_win_verify_trust(&wide_path, WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL)
+                == 0;
+        }
+        false
+    }
+
+    fn extract_file_signer_cert(path: &Path) -> Option<VerifiedDevCert> {
+        let wide_path: Vec<u16> = path
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(core::iter::once(0))
+            .collect();
+        let mut hstore = HCERTSTORE::default();
+        let mut hmsg: *mut c_void = core::ptr::null_mut();
+        // SAFETY: `wide_path` is NUL-terminated UTF-16 and output pointers are valid stack slots.
+        let query_ok = unsafe {
+            CryptQueryObject(
+                CERT_QUERY_OBJECT_FILE,
+                wide_path.as_ptr().cast::<c_void>(),
+                CERT_QUERY_CONTENT_TYPE_FLAGS(
+                    CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED.0
+                        | CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED.0,
+                ),
+                CERT_QUERY_FORMAT_FLAG_BINARY,
+                0,
+                None,
+                None,
+                None,
+                Some(&mut hstore),
+                Some(&mut hmsg),
+                None,
+            )
+        };
+        if query_ok.is_err() || hstore.is_invalid() || hmsg.is_null() {
+            if !hmsg.is_null() {
+                // SAFETY: `hmsg` was returned by `CryptQueryObject` and is closed once.
+                unsafe {
+                    let _ = CryptMsgClose(Some(hmsg));
+                }
+            }
+            if !hstore.is_invalid() {
+                // SAFETY: `hstore` was returned by `CryptQueryObject` and is closed once.
+                unsafe {
+                    let _ = CertCloseStore(Some(hstore), 0);
+                }
+            }
+            return None;
+        }
+
+        let mut signer_size: u32 = 0;
+        // SAFETY: First call queries byte length of `CMSG_SIGNER_INFO`.
+        let size_ok =
+            unsafe { CryptMsgGetParam(hmsg, CMSG_SIGNER_INFO_PARAM, 0, None, &mut signer_size) };
+        let mut result = None;
+        if size_ok.is_ok() && (signer_size as usize) >= core::mem::size_of::<CMSG_SIGNER_INFO>() {
+            let word_count = (signer_size as usize).div_ceil(core::mem::size_of::<u64>());
+            let mut buf = vec![0u64; word_count];
+            // SAFETY: `buf` is 8-byte aligned with capacity at least `signer_size` bytes.
+            if unsafe {
+                CryptMsgGetParam(
+                    hmsg,
+                    CMSG_SIGNER_INFO_PARAM,
+                    0,
+                    Some(buf.as_mut_ptr().cast::<c_void>()),
+                    &mut signer_size,
+                )
+            }
+            .is_ok()
+                && (signer_size as usize) >= core::mem::size_of::<CMSG_SIGNER_INFO>()
+            {
+                // SAFETY: `buf` holds a valid `CMSG_SIGNER_INFO` written by `CryptMsgGetParam`.
+                let signer_info = unsafe { &*(buf.as_ptr().cast::<CMSG_SIGNER_INFO>()) };
+                let cert_info = CERT_INFO {
+                    Issuer: signer_info.Issuer,
+                    SerialNumber: signer_info.SerialNumber,
+                    ..Default::default()
+                };
+                // SAFETY: Searches `hstore` for the leaf certificate matching `signer_info`.
+                let cert_ctx: *const CERT_CONTEXT = unsafe {
+                    CertFindCertificateInStore(
+                        hstore,
+                        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                        0,
+                        CERT_FIND_SUBJECT_CERT,
+                        Some((&raw const cert_info).cast::<c_void>()),
+                        None,
+                    )
+                };
+                if !cert_ctx.is_null() {
+                    // SAFETY: `cert_ctx` is a valid `CERT_CONTEXT` returned by `CertFindCertificateInStore`.
+                    let ctx = unsafe { &*cert_ctx };
+                    if !ctx.pbCertEncoded.is_null() && ctx.cbCertEncoded > 0 {
+                        // SAFETY: `pbCertEncoded` points to `cbCertEncoded` encoded DER bytes.
+                        let raw = unsafe {
+                            core::slice::from_raw_parts(
+                                ctx.pbCertEncoded,
+                                ctx.cbCertEncoded as usize,
+                            )
+                        };
+                        if let Ok(der_bytes) = parse_cert_bytes_to_der(raw) {
+                            let sha256_bytes = compute_cert_sha256(&der_bytes);
+                            let sha256_hex = format_sha256_hex(&sha256_bytes);
+                            result = Some(VerifiedDevCert {
+                                der_bytes,
+                                sha256_bytes,
+                                sha256_hex,
+                            });
+                        }
+                    }
+                    // SAFETY: `cert_ctx` was returned by `CertFindCertificateInStore` and is freed once.
+                    unsafe {
+                        let _ = CertFreeCertificateContext(Some(cert_ctx));
+                    }
+                }
+            }
+        }
+
+        // SAFETY: `hmsg` and `hstore` were opened by `CryptQueryObject`.
+        unsafe {
+            let _ = CryptMsgClose(Some(hmsg));
+            let _ = CertCloseStore(Some(hstore), 0);
+        }
+        result
+    }
+
+    fn store_contains_cert_sha256(
+        location: CertStoreLocation,
+        target_digest: &[u8; 32],
+    ) -> Result<bool, InstallerError> {
+        let store = open_local_machine_store_with_flags(location, CERT_STORE_READONLY_FLAG)?;
+        let mut prev: *const CERT_CONTEXT = core::ptr::null();
+        loop {
+            // SAFETY: `store.0` is valid and `prev` is null or the previous enumeration cursor.
+            let next = unsafe { CertEnumCertificatesInStore(store.0, Some(prev)) };
+            if next.is_null() {
+                return Ok(false);
+            }
+            // SAFETY: `next` is a non-null `CERT_CONTEXT` returned by `CertEnumCertificatesInStore`.
+            let ctx = unsafe { &*next };
+            if !ctx.pbCertEncoded.is_null() && ctx.cbCertEncoded > 0 {
+                // SAFETY: `pbCertEncoded` points to `cbCertEncoded` valid bytes owned by `ctx`.
+                let der = unsafe {
+                    core::slice::from_raw_parts(ctx.pbCertEncoded, ctx.cbCertEncoded as usize)
+                };
+                if compute_cert_sha256(der) == *target_digest {
+                    // SAFETY: Freeing `next` terminates enumeration cleanly on early return.
+                    unsafe {
+                        let _ = CertFreeCertificateContext(Some(next));
+                    }
+                    return Ok(true);
+                }
+            }
+            prev = next;
+        }
+    }
+
+    /// Verifies both `zerovdd.cat` and `zerovdd.dll` adjacent to `inf_path` via `WinVerifyTrustEx`
+    /// against built-in OS Root CAs and returns their shared leaf signer certificate if valid.
+    pub fn verify_package_authenticode_signer(inf_path: &Path) -> Option<VerifiedDevCert> {
+        let dir = inf_path.parent()?;
+        let cat_path = dir.join(DRIVER_CAT_FILENAME);
+        let dll_path = dir.join(DRIVER_DLL_FILENAME);
+        if !cat_path.is_file() || !dll_path.is_file() {
+            return None;
+        }
+        if !verify_authenticode_file(&cat_path) || !verify_authenticode_file(&dll_path) {
+            return None;
+        }
+        let cat_signer = extract_file_signer_cert(&cat_path)?;
+        let dll_signer = extract_file_signer_cert(&dll_path)?;
+        if cat_signer.sha256_bytes != dll_signer.sha256_bytes {
+            return None;
+        }
+        Some(cat_signer)
+    }
+
+    /// Imports the OS-Root-verified leaf signer certificate of `zerovdd.cat` + `zerovdd.dll` into
+    /// `LocalMachine\TrustedPublisher` ONLY (never `LocalMachine\Root`) when not already trusted.
+    ///
+    /// Returns `Ok(Some(sha256_hex))` when a newly added leaf cert should be tracked for uninstall,
+    /// or `Ok(None)` when the package lacks an OS-Root-trusted signature or is already trusted.
+    pub fn trust_verified_catalog_publisher(
+        inf_path: &Path,
+    ) -> Result<Option<String>, InstallerError> {
+        let Some(signer) = verify_package_authenticode_signer(inf_path) else {
+            return Ok(None);
+        };
+        if store_contains_cert_sha256(
+            CertStoreLocation::LocalMachineTrustedPublisher,
+            &signer.sha256_bytes,
+        )? {
+            return Ok(None);
+        }
+
+        let store = open_local_machine_store(CertStoreLocation::LocalMachineTrustedPublisher)?;
+        // SAFETY: `store.0` is an open `LocalMachine\TrustedPublisher` store and `signer.der_bytes`
+        // is verified DER X.509 data extracted from a `WinVerifyTrustEx`-validated catalog/DLL pair.
+        unsafe {
+            CertAddEncodedCertificateToStore(
+                Some(store.0),
+                X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                &signer.der_bytes,
+                CERT_STORE_ADD_USE_EXISTING,
+                None,
+            )
+        }
+        .map_err(|err| InstallerError::Win32 {
+            operation: "CertAddEncodedCertificateToStore",
+            code: err.code().0 as u32,
+        })?;
+        Ok(Some(signer.sha256_hex))
     }
 
     /// Imports `cert` into `LocalMachine\Root` and `LocalMachine\TrustedPublisher`.
@@ -567,4 +901,7 @@ mod win32 {
 }
 
 #[cfg(windows)]
-pub use win32::{install_cert_to_local_machine_stores, remove_cert_from_local_machine_stores};
+pub use win32::{
+    install_cert_to_local_machine_stores, remove_cert_from_local_machine_stores,
+    trust_verified_catalog_publisher, verify_package_authenticode_signer,
+};

@@ -16,7 +16,8 @@ pub mod driver_store;
 
 use cert::{
     default_install_state_path, load_and_verify_cert, load_install_state, record_installed_cert,
-    save_install_state_atomic, CertStoreLocation, InstalledCertRecord, VerifiedDevCert,
+    record_installed_publisher_cert, save_install_state_atomic, CertStoreLocation,
+    InstalledCertRecord, VerifiedDevCert,
 };
 use device_node::{DeviceNodeInfo, ServiceStopOutcome, SERVICE_NAME};
 use driver_store::{validate_inf_path, DriverPackageStatus, DriverStageResult};
@@ -91,6 +92,11 @@ pub struct DevCertOption {
 pub struct InstallOptions {
     /// Optional explicit development certificate + pinned SHA-256 thumbprint.
     pub dev_cert: Option<DevCertOption>,
+    /// When `true` and `dev_cert` is `None`, verifies `zerovdd.cat` + `zerovdd.dll` via
+    /// `WinVerifyTrust` against OS Root CAs and installs the leaf signer into
+    /// `LocalMachine\TrustedPublisher` only (never `LocalMachine\Root`) so unattended installs
+    /// do not block on `ERROR_AUTHENTICODE_TRUST_NOT_ESTABLISHED` (`0xE0000242`).
+    pub trust_verified_publisher: bool,
     /// Optional override for `install-state.json` path (defaults to `%ProgramData%\zerovdd\install-state.json`).
     pub state_path: Option<PathBuf>,
 }
@@ -115,6 +121,9 @@ pub struct InstallOutcome {
     pub driver_store_path: Option<PathBuf>,
     /// SHA-256 thumbprint of the dev cert installed and recorded, if any.
     pub installed_dev_cert_sha256: Option<String>,
+    /// SHA-256 thumbprint of the CA-verified catalog publisher cert installed into `TrustedPublisher`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_publisher_cert_sha256: Option<String>,
     /// Result of stopping `zerovdd-svc` prior to driver staging.
     pub service_stop: ServiceStopOutcome,
     /// `true` if Windows indicated a system reboot is required (`DI_NEEDREBOOT` / `ERROR_SUCCESS_REBOOT_REQUIRED`).
@@ -160,6 +169,13 @@ pub trait InstallerBackend {
         &self,
         cert: &VerifiedDevCert,
     ) -> Result<Vec<CertStoreLocation>, InstallerError>;
+
+    /// Verifies `zerovdd.cat` + `zerovdd.dll` adjacent to `inf_path` against built-in OS Root CAs
+    /// and imports the leaf signer into `LocalMachine\TrustedPublisher` only when not already trusted.
+    fn trust_verified_catalog_publisher(
+        &self,
+        inf_path: &Path,
+    ) -> Result<Option<String>, InstallerError>;
 
     /// Removes only certificates matching `sha256_hex` from `stores`.
     fn remove_dev_cert(
@@ -220,6 +236,13 @@ impl InstallerBackend for WindowsInstallerBackend {
         cert::install_cert_to_local_machine_stores(cert)
     }
 
+    fn trust_verified_catalog_publisher(
+        &self,
+        inf_path: &Path,
+    ) -> Result<Option<String>, InstallerError> {
+        cert::trust_verified_catalog_publisher(inf_path)
+    }
+
     fn remove_dev_cert(
         &self,
         sha256_hex: &str,
@@ -278,12 +301,20 @@ fn run_install_or_upgrade<B: InstallerBackend>(
         .clone()
         .unwrap_or_else(default_install_state_path);
     let mut installed_dev_cert_sha256 = None;
+    let mut trusted_publisher_cert_sha256 = None;
     if let Some(ref verified) = verified_cert {
         let stores = backend.install_dev_cert(verified)?;
         let mut state = load_install_state(&state_path)?;
         record_installed_cert(&mut state, &verified.sha256_hex, &stores);
         save_install_state_atomic(&state_path, &state)?;
         installed_dev_cert_sha256 = Some(verified.sha256_hex.clone());
+    } else if opts.trust_verified_publisher {
+        if let Some(pub_sha256) = backend.trust_verified_catalog_publisher(&canonical_inf)? {
+            let mut state = load_install_state(&state_path)?;
+            record_installed_publisher_cert(&mut state, &pub_sha256);
+            save_install_state_atomic(&state_path, &state)?;
+            trusted_publisher_cert_sha256 = Some(pub_sha256);
+        }
     }
 
     let service_stop = backend.stop_service_if_running(SERVICE_NAME)?;
@@ -313,6 +344,7 @@ fn run_install_or_upgrade<B: InstallerBackend>(
         oem_inf_name: stage.oem_inf_name,
         driver_store_path: stage.driver_store_path,
         installed_dev_cert_sha256,
+        trusted_publisher_cert_sha256,
         service_stop,
         reboot_required,
     })
@@ -354,7 +386,11 @@ pub fn uninstall_with_backend<B: InstallerBackend>(
     for rec in &state.installed_dev_certs {
         removed_dev_cert_count += backend.remove_dev_cert(&rec.sha256, &rec.stores)?;
     }
+    for rec in &state.installed_publisher_certs {
+        removed_dev_cert_count += backend.remove_dev_cert(&rec.sha256, &rec.stores)?;
+    }
     state.installed_dev_certs.clear();
+    state.installed_publisher_certs.clear();
     save_install_state_atomic(&state_path, &state)?;
 
     Ok(UninstallOutcome {

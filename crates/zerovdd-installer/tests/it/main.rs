@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 use zerovdd_installer::cert::{
-    compute_cert_sha256, format_sha256_hex, load_and_verify_cert, load_install_state,
-    parse_cert_bytes_to_der, parse_sha256_hex, save_install_state_atomic, verify_cert_bytes,
-    CertStoreLocation, InstallState,
+    compute_cert_sha256, format_sha256_hex, is_offline_revocation_status, load_and_verify_cert,
+    load_install_state, parse_cert_bytes_to_der, parse_sha256_hex, save_install_state_atomic,
+    verify_cert_bytes, CertStoreLocation, InstallState,
 };
 use zerovdd_installer::device_node::{
     encode_hardware_id_multi_sz, matches_zerovdd_hardware_id, parse_multi_sz_utf16, DeviceNodeInfo,
@@ -128,6 +128,7 @@ struct FakeBackendState {
     nodes: Vec<DeviceNodeInfo>,
     oem_infs: Vec<String>,
     installed_certs: BTreeSet<(CertStoreLocation, String)>,
+    verified_catalog_publisher_sha256: Option<String>,
     force_stage_reboot: bool,
     force_node_reboot: bool,
     force_uninstall_reboot: bool,
@@ -176,6 +177,28 @@ impl InstallerBackend for FakeInstallerBackend {
             st.installed_certs.insert((store, cert.sha256_hex.clone()));
         }
         Ok(stores.to_vec())
+    }
+
+    fn trust_verified_catalog_publisher(
+        &self,
+        _inf_path: &Path,
+    ) -> Result<Option<String>, InstallerError> {
+        let mut st = self.state.borrow_mut();
+        st.calls
+            .push("trust_verified_catalog_publisher".to_string());
+        let Some(sha256) = st.verified_catalog_publisher_sha256.clone() else {
+            return Ok(None);
+        };
+        let lower = sha256.to_ascii_lowercase();
+        let inserted = st.installed_certs.insert((
+            CertStoreLocation::LocalMachineTrustedPublisher,
+            lower.clone(),
+        ));
+        if inserted {
+            Ok(Some(lower))
+        } else {
+            Ok(None)
+        }
     }
 
     fn remove_dev_cert(
@@ -351,6 +374,7 @@ fn thumbprint_mismatch_aborts_before_touching_cert_store_or_driver_store() {
             cert_path,
             expected_sha256: "f".repeat(64),
         }),
+        trust_verified_publisher: false,
         state_path: Some(state_path.clone()),
     };
 
@@ -391,6 +415,7 @@ fn idempotent_install_and_upgrade_create_zero_duplicate_device_nodes() {
             cert_path,
             expected_sha256: expected_hex.clone(),
         }),
+        trust_verified_publisher: false,
         state_path: Some(state_path.clone()),
     };
 
@@ -478,6 +503,7 @@ fn uninstall_removes_only_tracked_certs_and_propagates_reboot_flag() {
             cert_path,
             expected_sha256: expected_hex.clone(),
         }),
+        trust_verified_publisher: false,
         state_path: Some(state_path.clone()),
     };
     install_with_backend(&backend, &inf_path, &install_opts).unwrap();
@@ -630,4 +656,201 @@ fn di_install_hresult_treats_no_more_items_as_idempotent_success() {
     assert_eq!(classify_di_install_hresult(0x8007_0103), Ok(false));
     assert_eq!(classify_di_install_hresult(0x8007_0BC2), Ok(true));
     assert_eq!(classify_di_install_hresult(0x8007_0005), Err(0x8007_0005));
+}
+
+#[test]
+fn offline_revocation_status_classifier_only_matches_network_revocation_errors() {
+    assert!(is_offline_revocation_status(0x800B_010Eu32 as i32));
+    assert!(is_offline_revocation_status(0x8009_2013u32 as i32));
+    assert!(!is_offline_revocation_status(0));
+    assert!(!is_offline_revocation_status(0x800B_010Cu32 as i32));
+    assert!(!is_offline_revocation_status(0x800B_0109u32 as i32));
+    assert!(!is_offline_revocation_status(0x800B_0101u32 as i32));
+    assert!(!is_offline_revocation_status(0x8009_6010u32 as i32));
+}
+
+#[test]
+fn trust_verified_publisher_uses_trusted_publisher_only_and_cleans_up_on_uninstall() {
+    let dir = TempDir::new().unwrap();
+    let inf_path = create_temp_inf(&dir);
+    let state_path = dir.path().join("install-state.json");
+    let pub_sha = "b".repeat(64);
+    let pre_existing_pub = "c".repeat(64);
+
+    let mut initial_certs = BTreeSet::new();
+    initial_certs.insert((
+        CertStoreLocation::LocalMachineTrustedPublisher,
+        pre_existing_pub.clone(),
+    ));
+
+    let backend = FakeInstallerBackend::new(FakeBackendState {
+        service_installed: true,
+        service_running: false,
+        installed_certs: initial_certs,
+        verified_catalog_publisher_sha256: Some(pub_sha.clone()),
+        ..Default::default()
+    });
+
+    let opts = InstallOptions {
+        dev_cert: None,
+        trust_verified_publisher: true,
+        state_path: Some(state_path.clone()),
+    };
+    let out = install_with_backend(&backend, &inf_path, &opts).unwrap();
+    assert_eq!(
+        out.trusted_publisher_cert_sha256.as_deref(),
+        Some(pub_sha.as_str())
+    );
+    assert!(out.installed_dev_cert_sha256.is_none());
+
+    let state = load_install_state(&state_path).unwrap();
+    assert!(state.installed_dev_certs.is_empty());
+    assert_eq!(state.installed_publisher_certs.len(), 1);
+    assert_eq!(state.installed_publisher_certs[0].sha256, pub_sha);
+    assert_eq!(
+        state.installed_publisher_certs[0].stores,
+        vec![CertStoreLocation::LocalMachineTrustedPublisher]
+    );
+
+    {
+        let st = backend.state.borrow();
+        assert!(
+            !st.installed_certs
+                .contains(&(CertStoreLocation::LocalMachineRoot, pub_sha.clone())),
+            "verified publisher cert must NEVER be added to LocalMachine\\Root"
+        );
+        assert!(st.installed_certs.contains(&(
+            CertStoreLocation::LocalMachineTrustedPublisher,
+            pub_sha.clone()
+        )));
+    }
+
+    let status_before = status_with_backend(&backend, Some(&state_path)).unwrap();
+    assert!(status_before.tracked_dev_certs.is_empty());
+
+    let uninstall_out = uninstall_with_backend(
+        &backend,
+        &UninstallOptions {
+            state_path: Some(state_path.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(uninstall_out.removed_dev_cert_count, 1);
+    assert!(!state_path.exists());
+
+    let st = backend.state.borrow();
+    assert!(!st
+        .installed_certs
+        .contains(&(CertStoreLocation::LocalMachineTrustedPublisher, pub_sha)));
+    assert!(st.installed_certs.contains(&(
+        CertStoreLocation::LocalMachineTrustedPublisher,
+        pre_existing_pub
+    )));
+}
+
+#[test]
+fn trust_verified_publisher_skips_when_disabled_unverified_or_already_trusted() {
+    let dir = TempDir::new().unwrap();
+    let inf_path = create_temp_inf(&dir);
+    let state_path = dir.path().join("install-state.json");
+    let existing_sha = "d".repeat(64);
+
+    let backend_disabled = FakeInstallerBackend::new(FakeBackendState {
+        verified_catalog_publisher_sha256: Some(existing_sha.clone()),
+        ..Default::default()
+    });
+    let out_disabled = install_with_backend(
+        &backend_disabled,
+        &inf_path,
+        &InstallOptions {
+            dev_cert: None,
+            trust_verified_publisher: false,
+            state_path: Some(state_path.clone()),
+        },
+    )
+    .unwrap();
+    assert!(out_disabled.trusted_publisher_cert_sha256.is_none());
+    assert!(!backend_disabled
+        .state
+        .borrow()
+        .calls
+        .iter()
+        .any(|c| c == "trust_verified_catalog_publisher"));
+
+    let mut pre_trusted = BTreeSet::new();
+    pre_trusted.insert((
+        CertStoreLocation::LocalMachineTrustedPublisher,
+        existing_sha.clone(),
+    ));
+    let backend_pre_trusted = FakeInstallerBackend::new(FakeBackendState {
+        installed_certs: pre_trusted,
+        verified_catalog_publisher_sha256: Some(existing_sha.clone()),
+        ..Default::default()
+    });
+    let out_pre = install_with_backend(
+        &backend_pre_trusted,
+        &inf_path,
+        &InstallOptions {
+            dev_cert: None,
+            trust_verified_publisher: true,
+            state_path: Some(state_path.clone()),
+        },
+    )
+    .unwrap();
+    assert!(out_pre.trusted_publisher_cert_sha256.is_none());
+    assert!(!state_path.exists());
+
+    let uninstall_pre = uninstall_with_backend(
+        &backend_pre_trusted,
+        &UninstallOptions {
+            state_path: Some(state_path),
+        },
+    )
+    .unwrap();
+    assert_eq!(uninstall_pre.removed_dev_cert_count, 0);
+    assert!(backend_pre_trusted
+        .state
+        .borrow()
+        .installed_certs
+        .contains(&(
+            CertStoreLocation::LocalMachineTrustedPublisher,
+            existing_sha
+        )));
+}
+
+#[cfg(windows)]
+#[test]
+fn verify_package_authenticode_signer_rejects_unsigned_and_tampered_packages() {
+    let dir = TempDir::new().unwrap();
+    let inf_path = create_temp_inf(&dir);
+    fs::write(dir.path().join("zerovdd.cat"), b"unsigned-cat").unwrap();
+    fs::write(dir.path().join("zerovdd.dll"), b"unsigned-dll").unwrap();
+    assert!(zerovdd_installer::cert::verify_package_authenticode_signer(&inf_path).is_none());
+
+    if let Ok(signed_inf) = std::env::var("ZEROVDD_TEST_SIGNED_INF") {
+        let signed_path = PathBuf::from(signed_inf);
+        let verified = zerovdd_installer::cert::verify_package_authenticode_signer(&signed_path)
+            .expect("OS-Root-signed driver package must verify via WinVerifyTrustEx");
+        assert_eq!(verified.sha256_hex.len(), 64);
+
+        let tampered_dir = TempDir::new().unwrap();
+        let src_dir = signed_path.parent().unwrap();
+        fs::copy(&signed_path, tampered_dir.path().join("zerovdd.inf")).unwrap();
+        fs::copy(
+            src_dir.join("zerovdd.dll"),
+            tampered_dir.path().join("zerovdd.dll"),
+        )
+        .unwrap();
+        let mut cat_bytes = fs::read(src_dir.join("zerovdd.cat")).unwrap();
+        let last = cat_bytes.len() - 1;
+        cat_bytes[last] ^= 0xFF;
+        fs::write(tampered_dir.path().join("zerovdd.cat"), cat_bytes).unwrap();
+        assert!(
+            zerovdd_installer::cert::verify_package_authenticode_signer(
+                &tampered_dir.path().join("zerovdd.inf")
+            )
+            .is_none(),
+            "tampered catalog must be rejected by WinVerifyTrustEx"
+        );
+    }
 }

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-30
+
+### Fixed
+- Added `--trust-verified-publisher` to `zerovdd setup install` / `upgrade` (wired into MSI retail custom actions) so unattended `/qn` and WinGet installations verify `zerovdd.cat` + `zerovdd.dll` via `WinVerifyTrust` against built-in OS Root CAs and import only the leaf signer cert into `LocalMachine\TrustedPublisher` (never `LocalMachine\Root`), eliminating modal `0xE0000242` driver prompts and cleaning up the tracked entry on uninstall.
+
 ## [0.1.1] - 2026-11-30
 
 ### Added

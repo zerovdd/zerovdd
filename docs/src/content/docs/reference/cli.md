@@ -28,6 +28,7 @@ Stages `zerovdd.inf`, `zerovdd.dll`, and `zerovdd.cat` into the Driver Store (`D
 | `--inf` | `<PATH>` | Path to `zerovdd.inf` (defaults to executable-relative or `dist/<arch>/zerovdd.inf`). |
 | `--dev-cert` | `<PATH>` | Optional local development `.cer` / `.pem` certificate to import into `LocalMachine\Root` and `TrustedPublisher`. |
 | `--expected-sha256` | `<HEX>` | Mandatory 64-character SHA-256 hex digest when `--dev-cert` is supplied. |
+| `--trust-verified-publisher` | flag | Verify `zerovdd.cat` + `zerovdd.dll` via `WinVerifyTrust` against built-in OS Root CAs and import the leaf signer into `LocalMachine\TrustedPublisher` only (never `LocalMachine\Root`), tracked in `install-state.json` for uninstall cleanup. Used automatically by the MSI for unattended installs. |
 | `--json` | flag | Emit install/upgrade summary as JSON. |
 
 ### `zerovdd setup uninstall`

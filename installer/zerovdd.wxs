@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?ifndef Version?>
-    <?define Version = "0.1.1" ?>
+    <?define Version = "0.1.2" ?>
   <?endif?>
   <?ifndef BinDir?>
     <?define BinDir = "..\target\release" ?>
@@ -152,25 +152,25 @@
     <?else?>
     <CustomAction Id="InstallDriver"
                   FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf"'
+                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
     <CustomAction Id="UpgradeDriver"
                   FileRef="ZeroVddCliExe"
-                  ExeCommand='setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf"'
+                  ExeCommand='setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />
     <CustomAction Id="RollbackUpgradeDriver"
                   FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf"'
+                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
                   Execute="rollback"
                   Impersonate="no"
                   Return="ignore" />
     <CustomAction Id="RollbackUninstallDriver"
                   FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf"'
+                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
                   Execute="rollback"
                   Impersonate="no"
                   Return="ignore" />
