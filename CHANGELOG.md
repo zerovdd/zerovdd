@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-30
+
+### Fixed
+- Enabled static MSVC CRT linking (`-C target-feature=+crt-static`) for `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` in `.cargo/config.toml` (matching `driver-wdk/.cargo/config.toml`) and added a release-pipeline `dumpbin /dependents` guard so `zerovdd.exe`, `zerovdd-svc.exe`, and `zerovdd-tray.exe` have zero `VCRUNTIME140.dll` dependency and install cleanly on fresh Windows 11 systems without Visual C++ Redistributable.
+
 ## [0.1.2] - 2026-11-30
 
 ### Fixed

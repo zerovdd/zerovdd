@@ -112,6 +112,37 @@ jobs:
         shell: pwsh
         run: cargo build --workspace --release --target ${{ matrix.target }}
 
+      - name: Verify static CRT linking (no VCRUNTIME/MSVCP DLL imports)
+        shell: pwsh
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsInstall) {
+            throw "Visual Studio VC tools installation not found via vswhere"
+          }
+          $dumpbin = Get-ChildItem -Path (Join-Path $vsInstall "VC\Tools\MSVC") -Recurse -Filter "dumpbin.exe" |
+            Where-Object { $_.FullName -match "Hostx64\\x64\\dumpbin\.exe$" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) {
+            throw "dumpbin.exe not found under $vsInstall"
+          }
+          foreach ($bin in @("zerovdd.exe", "zerovdd-svc.exe", "zerovdd-tray.exe")) {
+            $path = "target/$env:BUILD_TARGET/release/$bin"
+            $deps = & $dumpbin /dependents $path
+            if ($LASTEXITCODE -ne 0) {
+              throw "dumpbin /dependents failed on $path (exit $LASTEXITCODE)"
+            }
+            $bad = $deps | Select-String -Pattern "\b(VCRUNTIME|MSVCP|CONCRT|UCRTBASE|api-ms-win-crt)[A-Za-z0-9_-]*\.dll\b" -CaseSensitive:$false
+            if ($bad) {
+              Write-Host ($deps -join "`n")
+              throw "$path imports non-static CRT DLL(s): $($bad -join ', ')"
+            }
+            Write-Host "Verified static CRT imports for $path"
+          }
+
       - name: Build unsigned WDK driver package (InfVerif + ApiValidator + Inf2Cat)
         shell: pwsh
         env:
