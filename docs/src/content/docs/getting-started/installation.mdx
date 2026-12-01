@@ -32,13 +32,13 @@ ZeroVDD ships as a Windows 11 UMDF 2 / IddCx 1.10 driver (`zerovdd.dll`, `zerovd
     4. Registers and starts the `zerovdd-svc` Windows service.
   </TabItem>
   <TabItem label="WinGet">
-    Once published to `microsoft/winget-pkgs`, install the signed per-machine MSI directly via WinGet:
+    Once published to `microsoft/winget-pkgs`, install the signed per-machine `x64` MSI directly via WinGet:
 
     ```powershell
     winget install ZeroVDD.ZeroVDD
     ```
 
-    WinGet invokes the same MSI package (`UpgradeCode` `{E3B14E29-B75E-4BCC-8194-F71147EFD27B}`) and elevates automatically.
+    WinGet invokes the same MSI package (`UpgradeCode` `{E3B14E29-B75E-4BCC-8194-F71147EFD27B}`) and elevates automatically. Windows on ARM64 packages remain available on [GitHub Releases](https://github.com/zerovdd/zerovdd/releases) and Scoop (Windows 11 ARM64 systems with enforced Code Integrity require Microsoft WHQL/Attestation signing for unattended driver staging).
   </TabItem>
   <TabItem label="Scoop">
     Scoop installs the portable user-mode archive (`zerovdd.exe`, `zerovdd-tray.exe`, and the `driver\` package directory) from the official ZeroVDD Scoop bucket:
