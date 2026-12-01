@@ -16,8 +16,9 @@ use zerovdd_installer::device_node::{
 };
 use zerovdd_installer::driver_store::{
     classify_di_install_hresult, decode_inf_bytes, is_driver_store_isolated_path,
-    is_zerovdd_inf_content, parse_driver_ver_value, parse_oem_inf_number, sort_oem_inf_entries,
-    DriverPackageStatus, DriverStageResult,
+    is_zerovdd_inf_content, parse_driver_ver_value, parse_oem_inf_number,
+    read_setupapi_log_excerpt, sort_oem_inf_entries, DriverPackageStatus, DriverStageResult,
+    SETUPAPI_LOG_DIAGNOSTIC_MAX_BYTES, SETUPAPI_LOG_DIAGNOSTIC_MAX_LINES,
 };
 use zerovdd_installer::{
     install_with_backend, status_with_backend, uninstall_with_backend, upgrade_with_backend,
@@ -823,6 +824,60 @@ fn trust_verified_publisher_skips_when_disabled_unverified_or_already_trusted() 
             CertStoreLocation::LocalMachineTrustedPublisher,
             existing_sha
         )));
+}
+
+#[test]
+fn setupapi_log_excerpt_reads_appended_delta_and_caps_oversized_tail() {
+    use std::fmt::Write as _;
+
+    let dir = TempDir::new().unwrap();
+    let log_path = dir.path().join("setupapi.dev.log");
+    assert!(read_setupapi_log_excerpt(&log_path, 0).is_none());
+
+    fs::write(&log_path, b"").unwrap();
+    assert!(read_setupapi_log_excerpt(&log_path, 0).is_none());
+
+    let prefix = ">>>  [Old Section]\r\n     sig: old entry\r\n<<<  [Exit status: SUCCESS]\r\n";
+    let appended = "\r\n>>>  [Driver Install - zerovdd.inf]\r\n!    sig: Error 0xe0000243\r\n<<<  [Exit status: FAILURE(0xe0000243)]\r\n\r\n";
+    fs::write(&log_path, format!("{prefix}{appended}")).unwrap();
+
+    let delta = read_setupapi_log_excerpt(&log_path, prefix.len() as u64).unwrap();
+    assert_eq!(
+        delta,
+        vec![
+            ">>>  [Driver Install - zerovdd.inf]",
+            "!    sig: Error 0xe0000243",
+            "<<<  [Exit status: FAILURE(0xe0000243)]",
+        ]
+    );
+
+    let unchanged_len = (prefix.len() + appended.len()) as u64;
+    let fallback = read_setupapi_log_excerpt(&log_path, unchanged_len).unwrap();
+    assert_eq!(
+        fallback.last().map(String::as_str),
+        Some("<<<  [Exit status: FAILURE(0xe0000243)]")
+    );
+    let rotated = read_setupapi_log_excerpt(&log_path, unchanged_len + 4096).unwrap();
+    assert_eq!(rotated, fallback);
+
+    let mut huge = String::new();
+    for i in 0..400 {
+        let _ = writeln!(
+            huge,
+            "     sig: line-{i:04}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        );
+    }
+    assert!(huge.len() > SETUPAPI_LOG_DIAGNOSTIC_MAX_BYTES);
+    fs::write(&log_path, &huge).unwrap();
+
+    let capped = read_setupapi_log_excerpt(&log_path, 0).unwrap();
+    assert!(capped.len() <= SETUPAPI_LOG_DIAGNOSTIC_MAX_LINES);
+    assert!(
+        capped[0].starts_with("     sig: line-"),
+        "partial leading line should be dropped cleanly, got: {:?}",
+        capped[0]
+    );
+    assert!(capped.last().unwrap().contains("line-0399"));
 }
 
 #[cfg(windows)]

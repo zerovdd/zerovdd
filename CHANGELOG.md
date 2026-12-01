@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-01
+
+### Added
+- Emit a bounded `%SystemRoot%\INF\setupapi.dev.log` delta/tail diagnostic excerpt to `stderr` whenever `DiInstallDriverW` fails so MSI logs (`WixQuietExec`) and CLI runs surface Windows SetupAPI policy and signature verification details directly.
+
 ## [0.1.4] - 2026-11-30
 
 ### Fixed

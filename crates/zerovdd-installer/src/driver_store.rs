@@ -143,6 +143,72 @@ pub fn validate_inf_path(inf_path: &Path) -> Result<PathBuf, InstallerError> {
     Ok(std::fs::canonicalize(inf_path).unwrap_or_else(|_| inf_path.to_path_buf()))
 }
 
+/// Maximum bytes read from `setupapi.dev.log` when collecting failure diagnostics.
+pub const SETUPAPI_LOG_DIAGNOSTIC_MAX_BYTES: usize = 16 * 1024;
+
+/// Maximum lines emitted from a `setupapi.dev.log` failure excerpt.
+pub const SETUPAPI_LOG_DIAGNOSTIC_MAX_LINES: usize = 160;
+
+/// Reads the diagnostic excerpt appended to a SetupAPI log file after `start_offset`.
+///
+/// When `log_path` grew past `start_offset`, reads only the newly appended bytes (capped to the
+/// trailing [`SETUPAPI_LOG_DIAGNOSTIC_MAX_BYTES`] bytes). When the file was truncated/rotated or
+/// had no bytes appended after `start_offset`, falls back to the trailing bytes of the file.
+pub fn read_setupapi_log_excerpt(log_path: &Path, start_offset: u64) -> Option<Vec<String>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(log_path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len == 0 {
+        return None;
+    }
+
+    let max_bytes = SETUPAPI_LOG_DIAGNOSTIC_MAX_BYTES as u64;
+    let (seek_pos, drop_first_partial) = if file_len > start_offset {
+        let delta = file_len - start_offset;
+        if delta > max_bytes {
+            (file_len - max_bytes, true)
+        } else {
+            (start_offset, false)
+        }
+    } else {
+        let tail_start = file_len.saturating_sub(max_bytes);
+        (tail_start, tail_start > 0)
+    };
+
+    file.seek(SeekFrom::Start(seek_pos)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes).read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+
+    let text = decode_inf_bytes(&bytes);
+    let mut iter = text.lines();
+    if drop_first_partial && text.contains('\n') {
+        let _ = iter.next();
+    }
+    let mut lines: Vec<String> = iter.map(|line| line.trim_end().to_string()).collect();
+
+    while lines.first().is_some_and(String::is_empty) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+
+    if lines.len() > SETUPAPI_LOG_DIAGNOSTIC_MAX_LINES {
+        let drain_end = lines.len() - SETUPAPI_LOG_DIAGNOSTIC_MAX_LINES;
+        lines.drain(..drain_end);
+    }
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines)
+    }
+}
+
 const HRESULT_ERROR_NO_MORE_ITEMS: u32 = 0x8007_0103;
 const HRESULT_ERROR_REBOOT_REQUIRED: u32 = 0x8007_0BC2;
 
@@ -185,8 +251,9 @@ mod win32 {
 
     use super::{
         classify_di_install_hresult, decode_inf_bytes, is_driver_store_isolated_path,
-        is_zerovdd_inf_content, parse_driver_ver_value, sort_oem_inf_entries, validate_inf_path,
-        DriverPackageStatus, DriverStageResult, DRIVER_CAT_FILENAME, DRIVER_DLL_FILENAME,
+        is_zerovdd_inf_content, parse_driver_ver_value, read_setupapi_log_excerpt,
+        sort_oem_inf_entries, validate_inf_path, DriverPackageStatus, DriverStageResult,
+        DRIVER_CAT_FILENAME, DRIVER_DLL_FILENAME,
     };
     use crate::InstallerError;
 
@@ -527,6 +594,11 @@ mod win32 {
             .chain(core::iter::once(0))
             .collect();
 
+        let setupapi_log_path = windows_inf_dir().join("setupapi.dev.log");
+        let setupapi_log_offset = fs::metadata(&setupapi_log_path)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+
         let flags = if force_reinstall {
             DIIRFLAG_FORCE_INF
         } else {
@@ -551,6 +623,29 @@ mod win32 {
             match classify_di_install_hresult(err.code().0 as u32) {
                 Ok(needs_reboot) => reboot_required |= needs_reboot,
                 Err(code) => {
+                    eprintln!(
+                        "zerovdd-installer: DiInstallDriverW failed (arch={}, code={:#010x}, inf={})",
+                        std::env::consts::ARCH,
+                        code,
+                        canonical.display()
+                    );
+                    if let Some(lines) =
+                        read_setupapi_log_excerpt(&setupapi_log_path, setupapi_log_offset)
+                    {
+                        eprintln!(
+                            "zerovdd-installer: setupapi.dev.log excerpt ({} lines from {}):",
+                            lines.len(),
+                            setupapi_log_path.display()
+                        );
+                        for line in lines {
+                            eprintln!("  {line}");
+                        }
+                    } else {
+                        eprintln!(
+                            "zerovdd-installer: setupapi.dev.log unavailable at {}",
+                            setupapi_log_path.display()
+                        );
+                    }
                     return Err(InstallerError::Win32 {
                         operation: "DiInstallDriverW",
                         code,
