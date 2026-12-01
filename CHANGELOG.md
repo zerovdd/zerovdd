@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-30
+
+### Fixed
+- Removed `CERT_STORE_OPEN_EXISTING_FLAG` when opening LocalMachine certificate stores for write (and handled `ERROR_FILE_NOT_FOUND` cleanly in read-only lookups and uninstall cleanup) so `--trust-verified-publisher` succeeds on fresh Windows 11 images where `LocalMachine\TrustedPublisher` has never been initialized in the registry yet.
+- Switched MSI driver custom actions to WiX v5 `WixQuietExec` (`WixToolset.Util.wixext`, native `x64` and `ARM64`) so console windows never flash during install and any `zerovdd setup` output/stderr is captured verbatim in MSI logs.
+
 ## [0.1.3] - 2026-11-30
 
 ### Fixed

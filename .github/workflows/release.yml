@@ -102,6 +102,8 @@ jobs:
             dotnet tool install --global wix --version 5.0.2
           }
           wix.exe --version
+          wix.exe extension add -g WixToolset.Util.wixext/5.0.2
+          wix.exe extension list -g
 
       - name: Setup Windows 11 WDK (${{ matrix.arch }})
         uses: ./.github/actions/setup-wdk
@@ -494,6 +496,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
           $msiPath = "release-out/zerovdd-$env:PKG_VERSION-$env:BUILD_ARCH.msi"
           wix.exe build installer/zerovdd.wxs `
+            -ext WixToolset.Util.wixext `
             -arch $env:WIX_ARCH `
             -d BinDir="target/$env:BUILD_TARGET/release" `
             -d DriverDir="dist/$env:BUILD_ARCH" `

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?ifndef Version?>
-    <?define Version = "0.1.3" ?>
+    <?define Version = "0.1.4" ?>
   <?endif?>
   <?ifndef BinDir?>
     <?define BinDir = "..\target\release" ?>
@@ -125,67 +125,83 @@
     </Feature>
 
     <?ifdef DevCertPath?>
-    <CustomAction Id="InstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
-                  Execute="deferred"
-                  Impersonate="no"
-                  Return="check" />
-    <CustomAction Id="UpgradeDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
-                  Execute="deferred"
-                  Impersonate="no"
-                  Return="check" />
-    <CustomAction Id="RollbackUpgradeDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
-                  Execute="rollback"
-                  Impersonate="no"
-                  Return="ignore" />
-    <CustomAction Id="RollbackUninstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
-                  Execute="rollback"
-                  Impersonate="no"
-                  Return="ignore" />
+    <SetProperty Id="InstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
+                 Before="InstallDriver"
+                 Sequence="execute" />
+    <SetProperty Id="UpgradeDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
+                 Before="UpgradeDriver"
+                 Sequence="execute" />
+    <SetProperty Id="RollbackUpgradeDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
+                 Before="RollbackUpgradeDriver"
+                 Sequence="execute" />
+    <SetProperty Id="RollbackUninstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --dev-cert "[DRIVERFOLDER]zerovdd-dev.cer" --expected-sha256 "$(var.DevCertSha256)"'
+                 Before="RollbackUninstallDriver"
+                 Sequence="execute" />
     <?else?>
-    <CustomAction Id="InstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
-                  Execute="deferred"
-                  Impersonate="no"
-                  Return="check" />
-    <CustomAction Id="UpgradeDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
-                  Execute="deferred"
-                  Impersonate="no"
-                  Return="check" />
-    <CustomAction Id="RollbackUpgradeDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
-                  Execute="rollback"
-                  Impersonate="no"
-                  Return="ignore" />
-    <CustomAction Id="RollbackUninstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand='setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
-                  Execute="rollback"
-                  Impersonate="no"
-                  Return="ignore" />
+    <SetProperty Id="InstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
+                 Before="InstallDriver"
+                 Sequence="execute" />
+    <SetProperty Id="UpgradeDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup upgrade --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
+                 Before="UpgradeDriver"
+                 Sequence="execute" />
+    <SetProperty Id="RollbackUpgradeDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
+                 Before="RollbackUpgradeDriver"
+                 Sequence="execute" />
+    <SetProperty Id="RollbackUninstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup install --inf "[DRIVERFOLDER]zerovdd.inf" --trust-verified-publisher'
+                 Before="RollbackUninstallDriver"
+                 Sequence="execute" />
     <?endif?>
 
-    <CustomAction Id="RollbackInstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand="setup uninstall"
+    <SetProperty Id="RollbackInstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup uninstall'
+                 Before="RollbackInstallDriver"
+                 Sequence="execute" />
+    <SetProperty Id="UninstallDriver"
+                 Value='"[INSTALLFOLDER]zerovdd.exe" setup uninstall'
+                 Before="UninstallDriver"
+                 Sequence="execute" />
+
+    <CustomAction Id="InstallDriver"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <CustomAction Id="UpgradeDriver"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <CustomAction Id="RollbackUpgradeDriver"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
                   Execute="rollback"
                   Impersonate="no"
                   Return="ignore" />
-
+    <CustomAction Id="RollbackUninstallDriver"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="rollback"
+                  Impersonate="no"
+                  Return="ignore" />
+    <CustomAction Id="RollbackInstallDriver"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="rollback"
+                  Impersonate="no"
+                  Return="ignore" />
     <CustomAction Id="UninstallDriver"
-                  FileRef="ZeroVddCliExe"
-                  ExeCommand="setup uninstall"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
                   Execute="deferred"
                   Impersonate="no"
                   Return="check" />

@@ -86,16 +86,25 @@ impl Default for InstallState {
 }
 
 const CERT_E_REVOCATION_FAILURE_STATUS: i32 = 0x800B_010Eu32 as i32;
+const CRYPT_E_NO_REVOCATION_CHECK_STATUS: i32 = 0x8009_2012u32 as i32;
 const CRYPT_E_REVOCATION_OFFLINE_STATUS: i32 = 0x8009_2013u32 as i32;
 
-/// Returns `true` only when a `WinVerifyTrustEx` status indicates an unreachable revocation
-/// server (`CERT_E_REVOCATION_FAILURE` or `CRYPT_E_REVOCATION_OFFLINE`), never for revoked,
-/// expired, tampered, or untrusted-root certificates.
+/// Returns `true` only when a `WinVerifyTrustEx` status indicates an unreachable or unavailable
+/// revocation check (`CERT_E_REVOCATION_FAILURE`, `CRYPT_E_NO_REVOCATION_CHECK`, or
+/// `CRYPT_E_REVOCATION_OFFLINE`), never for revoked, expired, tampered, or untrusted-root certificates.
 pub const fn is_offline_revocation_status(status: i32) -> bool {
     matches!(
         status,
-        CERT_E_REVOCATION_FAILURE_STATUS | CRYPT_E_REVOCATION_OFFLINE_STATUS
+        CERT_E_REVOCATION_FAILURE_STATUS
+            | CRYPT_E_NO_REVOCATION_CHECK_STATUS
+            | CRYPT_E_REVOCATION_OFFLINE_STATUS
     )
+}
+
+/// Returns `true` when a Win32/HRESULT error code from `CertOpenStore` indicates that the
+/// requested certificate store does not exist yet (`ERROR_FILE_NOT_FOUND` / `0x80070002`).
+pub const fn is_cert_store_not_found_code(code: u32) -> bool {
+    matches!(code, 2 | 0x8007_0002)
 }
 
 /// Returns the default path `%ProgramData%\zerovdd\install-state.json` (or XDG equivalent).
@@ -470,8 +479,9 @@ mod win32 {
     };
 
     use super::{
-        compute_cert_sha256, format_sha256_hex, is_offline_revocation_status,
-        parse_cert_bytes_to_der, parse_sha256_hex, CertStoreLocation, VerifiedDevCert,
+        compute_cert_sha256, format_sha256_hex, is_cert_store_not_found_code,
+        is_offline_revocation_status, parse_cert_bytes_to_der, parse_sha256_hex, CertStoreLocation,
+        VerifiedDevCert,
     };
     use crate::driver_store::{DRIVER_CAT_FILENAME, DRIVER_DLL_FILENAME};
     use crate::InstallerError;
@@ -491,7 +501,7 @@ mod win32 {
 
     fn open_local_machine_store_with_flags(
         location: CertStoreLocation,
-        extra_flags: CERT_OPEN_STORE_FLAGS,
+        flags: CERT_OPEN_STORE_FLAGS,
     ) -> Result<OwnedCertStore, InstallerError> {
         let wide_name: Vec<u16> = location
             .windows_store_name()
@@ -504,9 +514,7 @@ mod win32 {
                 CERT_STORE_PROV_SYSTEM_W,
                 CERT_QUERY_ENCODING_TYPE(0),
                 None,
-                CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE)
-                    | CERT_STORE_OPEN_EXISTING_FLAG
-                    | extra_flags,
+                CERT_OPEN_STORE_FLAGS(CERT_SYSTEM_STORE_LOCAL_MACHINE) | flags,
                 Some(wide_name.as_ptr().cast::<c_void>()),
             )
         }
@@ -520,7 +528,26 @@ mod win32 {
     fn open_local_machine_store(
         location: CertStoreLocation,
     ) -> Result<OwnedCertStore, InstallerError> {
+        // WHY: Omit `CERT_STORE_OPEN_EXISTING_FLAG` when writing because clean Windows images
+        // often do not initialize `LocalMachine\TrustedPublisher` in the registry until the
+        // first publisher certificate is added.
         open_local_machine_store_with_flags(location, CERT_OPEN_STORE_FLAGS(0))
+    }
+
+    fn open_existing_local_machine_store(
+        location: CertStoreLocation,
+        extra_flags: CERT_OPEN_STORE_FLAGS,
+    ) -> Result<Option<OwnedCertStore>, InstallerError> {
+        match open_local_machine_store_with_flags(
+            location,
+            CERT_STORE_OPEN_EXISTING_FLAG | extra_flags,
+        ) {
+            Ok(store) => Ok(Some(store)),
+            Err(InstallerError::Win32 { code, .. }) if is_cert_store_not_found_code(code) => {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     fn run_win_verify_trust(
@@ -586,9 +613,24 @@ mod win32 {
         if is_offline_revocation_status(status) {
             // WHY: Unattended sandboxes or offline machines may block outbound CRL/OCSP lookups;
             // retry with cached revocation only while still enforcing OS Root chain, digest, and timestamp.
-            return run_win_verify_trust(&wide_path, WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL)
-                == 0;
+            let offline_status =
+                run_win_verify_trust(&wide_path, WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL);
+            if offline_status == 0 {
+                return true;
+            }
+            eprintln!(
+                "zerovdd-installer: WinVerifyTrustEx offline retry failed for {} (initial={:#010x}, offline={:#010x})",
+                path.display(),
+                status as u32,
+                offline_status as u32
+            );
+            return false;
         }
+        eprintln!(
+            "zerovdd-installer: WinVerifyTrustEx failed for {} (status={:#010x})",
+            path.display(),
+            status as u32
+        );
         false
     }
 
@@ -716,7 +758,10 @@ mod win32 {
         location: CertStoreLocation,
         target_digest: &[u8; 32],
     ) -> Result<bool, InstallerError> {
-        let store = open_local_machine_store_with_flags(location, CERT_STORE_READONLY_FLAG)?;
+        let Some(store) = open_existing_local_machine_store(location, CERT_STORE_READONLY_FLAG)?
+        else {
+            return Ok(false);
+        };
         let mut prev: *const CERT_CONTEXT = core::ptr::null();
         loop {
             // SAFETY: `store.0` is valid and `prev` is null or the previous enumeration cursor.
@@ -850,7 +895,11 @@ mod win32 {
                 }
             }
 
-            let store = open_local_machine_store(store_loc)?;
+            let Some(store) =
+                open_existing_local_machine_store(store_loc, CERT_OPEN_STORE_FLAGS(0))?
+            else {
+                continue;
+            };
             let mut prev: *const CERT_CONTEXT = core::ptr::null();
             let mut matches = CertMatchList(Vec::new());
 

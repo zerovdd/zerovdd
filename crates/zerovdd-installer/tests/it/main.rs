@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 use zerovdd_installer::cert::{
-    compute_cert_sha256, format_sha256_hex, is_offline_revocation_status, load_and_verify_cert,
-    load_install_state, parse_cert_bytes_to_der, parse_sha256_hex, save_install_state_atomic,
-    verify_cert_bytes, CertStoreLocation, InstallState,
+    compute_cert_sha256, format_sha256_hex, is_cert_store_not_found_code,
+    is_offline_revocation_status, load_and_verify_cert, load_install_state,
+    parse_cert_bytes_to_der, parse_sha256_hex, save_install_state_atomic, verify_cert_bytes,
+    CertStoreLocation, InstallState,
 };
 use zerovdd_installer::device_node::{
     encode_hardware_id_multi_sz, matches_zerovdd_hardware_id, parse_multi_sz_utf16, DeviceNodeInfo,
@@ -661,12 +662,18 @@ fn di_install_hresult_treats_no_more_items_as_idempotent_success() {
 #[test]
 fn offline_revocation_status_classifier_only_matches_network_revocation_errors() {
     assert!(is_offline_revocation_status(0x800B_010Eu32 as i32));
+    assert!(is_offline_revocation_status(0x8009_2012u32 as i32));
     assert!(is_offline_revocation_status(0x8009_2013u32 as i32));
     assert!(!is_offline_revocation_status(0));
     assert!(!is_offline_revocation_status(0x800B_010Cu32 as i32));
     assert!(!is_offline_revocation_status(0x800B_0109u32 as i32));
     assert!(!is_offline_revocation_status(0x800B_0101u32 as i32));
     assert!(!is_offline_revocation_status(0x8009_6010u32 as i32));
+
+    assert!(is_cert_store_not_found_code(2));
+    assert!(is_cert_store_not_found_code(0x8007_0002));
+    assert!(!is_cert_store_not_found_code(0));
+    assert!(!is_cert_store_not_found_code(0x8007_0005));
 }
 
 #[test]
