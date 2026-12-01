@@ -1,5 +1,5 @@
 {
-    "version": "0.1.3",
+    "version": "0.1.4",
     "description": "Windows 11 UMDF 2 / IddCx 1.10 Virtual Display Driver, CLI, and native tray companion for HDR10 and Sunshine streaming.",
     "homepage": "https://zerovdd.dev",
     "license": "MIT OR Apache-2.0",
@@ -10,12 +10,12 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.3/zerovdd-0.1.3-x64.zip",
-            "hash": "5f5fa76df9ea6c29e2d7c3975b860fbbf5fb0523c0cf43e3636311d0acf2a502"
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.4/zerovdd-0.1.4-x64.zip",
+            "hash": "bfc6e29c8c86edb5c058f296702098e13e4bd28d402d4e2d10e3655865a5d8df"
         },
         "arm64": {
-            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.3/zerovdd-0.1.3-ARM64.zip",
-            "hash": "bc4d3dbc13ff9e54a15da9420707de6c1d5090a0238b68864e21b146b8910fd8"
+            "url": "https://github.com/zerovdd/zerovdd/releases/download/v0.1.4/zerovdd-0.1.4-ARM64.zip",
+            "hash": "ae9041963608fa70e4c9b4878e1199680f56ef187b35d5c2b8ac03ccd96cb489"
         }
     },
     "bin": [
