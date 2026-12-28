@@ -23,7 +23,7 @@ toml = "1"
 uuid = { version = "1", default-features = false, features = ["v5"] }
 clap = { version = "4", features = ["derive"] }
 proptest = "1"
-windows = "0.62"
+windows = "0.101"
 windows-service = "0.8"
 syn = { version = "3", features = ["full", "visit"] }
 regex = "1"
